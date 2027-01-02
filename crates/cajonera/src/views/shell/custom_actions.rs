@@ -1278,6 +1278,7 @@ mod tests {
             hidden: false,
             readonly: false,
             meta: MetaState::Ready,
+            extra: None,
         }
     }
 

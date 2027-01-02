@@ -802,6 +802,19 @@ static SORT_NAME: Action = sort_by("view.sort.name", "sort-name", SortBy::Name);
 static SORT_SIZE: Action = sort_by("view.sort.size", "sort-size", SortBy::Size);
 static SORT_TYPE: Action = sort_by("view.sort.type", "sort-type", SortBy::Type);
 static SORT_MODIFIED: Action = sort_by("view.sort.modified", "sort-modified", SortBy::Modified);
+static SORT_EXTENSION: Action = sort_by("view.sort.extension", "sort-extension", SortBy::Extension);
+static SORT_CREATED: Action = sort_by("view.sort.created", "sort-created", SortBy::Created);
+static SORT_ACCESSED: Action = sort_by("view.sort.accessed", "sort-accessed", SortBy::Accessed);
+#[cfg(unix)]
+static SORT_PERMISSIONS: Action = sort_by(
+    "view.sort.permissions",
+    "sort-permissions",
+    SortBy::Permissions,
+);
+#[cfg(unix)]
+static SORT_OWNER: Action = sort_by("view.sort.owner", "sort-owner", SortBy::Owner);
+#[cfg(unix)]
+static SORT_GROUP: Action = sort_by("view.sort.group", "sort-group", SortBy::Group);
 static SORT_ASCENDING: Action = sort_reverse("view.sort.ascending", "sort-asc", false);
 static SORT_DESCENDING: Action = sort_reverse("view.sort.descending", "sort-desc", true);
 static CALCULATE_SIZES: Action = Action::new(
@@ -992,6 +1005,15 @@ pub(super) static CATALOG: &[&Action] = &[
     &SORT_SIZE,
     &SORT_TYPE,
     &SORT_MODIFIED,
+    &SORT_EXTENSION,
+    &SORT_CREATED,
+    &SORT_ACCESSED,
+    #[cfg(unix)]
+    &SORT_PERMISSIONS,
+    #[cfg(unix)]
+    &SORT_OWNER,
+    #[cfg(unix)]
+    &SORT_GROUP,
     &CALCULATE_SIZES,
     &SORT_ASCENDING,
     &SORT_DESCENDING,
@@ -1027,6 +1049,15 @@ static SORT_ROWS: Rows = &[
     Some(&SORT_SIZE),
     Some(&SORT_TYPE),
     Some(&SORT_MODIFIED),
+    Some(&SORT_EXTENSION),
+    Some(&SORT_CREATED),
+    Some(&SORT_ACCESSED),
+    #[cfg(unix)]
+    Some(&SORT_PERMISSIONS),
+    #[cfg(unix)]
+    Some(&SORT_OWNER),
+    #[cfg(unix)]
+    Some(&SORT_GROUP),
     None,
     Some(&CALCULATE_SIZES),
     None,

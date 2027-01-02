@@ -46,6 +46,7 @@ fn fill_metadata_inner(
         Ok(metadata) => {
             let kind = kind_of(metadata.file_type());
             let mime = sized_mime(path, kind, metadata.len());
+            let extra = extra_from_metadata(&metadata);
             let update = MetaUpdate {
                 id,
                 size: (kind == EntryKind::File).then_some(metadata.len()),
@@ -54,6 +55,7 @@ fn fill_metadata_inner(
                 mime,
                 readonly: metadata.permissions().readonly(),
                 meta: MetaState::Ready,
+                extra,
             };
             (update, None)
         }
@@ -67,6 +69,7 @@ fn fill_metadata_inner(
                 mime,
                 readonly: false,
                 meta: MetaState::Failed,
+                extra: None,
             };
             let error = EntryError {
                 path: path.to_path_buf(),
@@ -75,6 +78,80 @@ fn fill_metadata_inner(
             (update, Some(error))
         }
     }
+}
+
+/// Extract extended metadata (created/accessed times, and on Unix permissions/owner/group).
+/// Returns `None` if nothing could be read.
+fn extra_from_metadata(metadata: &fs::Metadata) -> Option<Box<crate::model::EntryExtra>> {
+    let created = metadata.created().ok();
+    let accessed = metadata.accessed().ok();
+
+    #[cfg(unix)]
+    let (permissions, owner, group) = {
+        use std::os::unix::fs::MetadataExt;
+        let perms = Some(metadata.mode() & 0o7777);
+        let owner = Some(unix_user_name(metadata.uid()));
+        let group = Some(unix_group_name(metadata.gid()));
+        (perms, owner, group)
+    };
+
+    #[cfg(not(unix))]
+    let (permissions, owner, group) = (None, None, None);
+
+    let extra = crate::model::EntryExtra {
+        created,
+        accessed,
+        permissions,
+        owner,
+        group,
+    };
+    if extra.is_empty() {
+        None
+    } else {
+        Some(Box::new(extra))
+    }
+}
+
+#[cfg(unix)]
+fn parse_id_table(path: &str) -> std::collections::HashMap<u32, crate::model::SharedStr> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(content) = fs::read_to_string(path) else {
+        return map;
+    };
+    for line in content.lines() {
+        let mut fields = line.split(':');
+        let Some(name) = fields.next() else { continue };
+        let _pw = fields.next();
+        let Some(id_str) = fields.next() else {
+            continue;
+        };
+        if let Ok(id) = id_str.parse::<u32>() {
+            map.insert(id, crate::model::SharedStr::new(name));
+        }
+    }
+    map
+}
+
+#[cfg(unix)]
+fn unix_user_name(uid: u32) -> crate::model::SharedStr {
+    static USERS: std::sync::OnceLock<std::collections::HashMap<u32, crate::model::SharedStr>> =
+        std::sync::OnceLock::new();
+    let table = USERS.get_or_init(|| parse_id_table("/etc/passwd"));
+    table
+        .get(&uid)
+        .cloned()
+        .unwrap_or_else(|| crate::model::SharedStr::new(&uid.to_string()))
+}
+
+#[cfg(unix)]
+fn unix_group_name(gid: u32) -> crate::model::SharedStr {
+    static GROUPS: std::sync::OnceLock<std::collections::HashMap<u32, crate::model::SharedStr>> =
+        std::sync::OnceLock::new();
+    let table = GROUPS.get_or_init(|| parse_id_table("/etc/group"));
+    table
+        .get(&gid)
+        .cloned()
+        .unwrap_or_else(|| crate::model::SharedStr::new(&gid.to_string()))
 }
 
 /// Metadata for one already-listed entry.

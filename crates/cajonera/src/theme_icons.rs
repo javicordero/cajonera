@@ -202,6 +202,7 @@ mod imp {
                 }),
                 icon: icon.into(),
                 meta: MetaState::Ready,
+                extra: None,
             }
         }
 

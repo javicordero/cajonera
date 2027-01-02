@@ -819,6 +819,7 @@ pub(crate) fn secret_search(
                                 mime: entry.mime.clone(),
                                 icon: Some(entry.icon.clone()),
                                 meta: entry.meta,
+                                extra: entry.extra.clone(),
                             }),
                             path: thread_root.join(inner).join(&*entry.name),
                             name: entry.name.clone().into(),

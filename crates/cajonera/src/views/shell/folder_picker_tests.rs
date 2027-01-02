@@ -63,6 +63,7 @@ fn image_picker() -> (AppState, PathBuf) {
             mime: None,
             icon: Default::default(),
             meta: MetaState::Pending,
+            extra: None,
         })
         .collect();
     s.files_pane_mut().change_directory(root.clone(), entries);

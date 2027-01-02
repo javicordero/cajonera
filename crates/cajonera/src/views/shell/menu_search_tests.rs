@@ -616,6 +616,7 @@ fn applications_start_loading_with_the_first_letter() {
             mime: None,
             icon: cajonera_core::SharedStr::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         };
         let files = state.files_pane_mut();
         files.change_directory(root, vec![entry]);

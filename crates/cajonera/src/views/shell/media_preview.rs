@@ -782,6 +782,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Ready,
+                    extra: None,
                 }],
             );
             files.files_mut().selection.select_only(&wav);

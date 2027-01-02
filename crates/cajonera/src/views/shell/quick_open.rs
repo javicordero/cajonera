@@ -1049,6 +1049,7 @@ fn global_hit_entry(hit: &GlobalHit) -> FileEntry {
         }),
         icon: Default::default(),
         meta: MetaState::Ready,
+        extra: None,
     }
 }
 

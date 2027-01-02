@@ -157,6 +157,7 @@ pub fn stream_directory(
                 mime: None,
                 icon: crate::model::SharedStr::default(),
                 meta: MetaState::Pending,
+                extra: None,
             };
             next_id += 1;
 
@@ -225,6 +226,14 @@ fn stream_directory_windows(
     const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
     const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
     const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+
+    let filetime_to_system_time = |ticks: u64| {
+        (ticks >= UNIX_EPOCH_TICKS).then(|| {
+            let since = ticks - UNIX_EPOCH_TICKS;
+            std::time::UNIX_EPOCH
+                + std::time::Duration::new(since / 10_000_000, ((since % 10_000_000) * 100) as u32)
+        })
+    };
 
     let mut outcome = ListingOutcome::default();
     let mut raw_entries =
@@ -310,18 +319,22 @@ fn stream_directory_windows(
                             };
                             let name = std::mem::take(&mut raw.name);
 
-                            let (readonly, size, modified, mime, meta) = if fill_metadata {
+                            let (readonly, size, modified, mime, meta, extra) = if fill_metadata {
                                 let size = (kind == EntryKind::File).then_some(raw.size);
                                 if let Some(b) = size {
                                     bytes += b;
                                 }
-                                let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
-                                    let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
-                                    std::time::UNIX_EPOCH
-                                        + std::time::Duration::new(
-                                            since / 10_000_000,
-                                            ((since % 10_000_000) * 100) as u32,
-                                        )
+                                let modified = filetime_to_system_time(raw.mtime_100ns);
+                                let created = filetime_to_system_time(raw.ctime_100ns);
+                                let accessed = filetime_to_system_time(raw.atime_100ns);
+                                let extra = (created.is_some() || accessed.is_some()).then(|| {
+                                    Box::new(crate::model::EntryExtra {
+                                        created,
+                                        accessed,
+                                        permissions: None,
+                                        owner: None,
+                                        group: None,
+                                    })
                                 });
                                 let mime = if kind == EntryKind::File {
                                     let ext = Path::new(&name).extension();
@@ -348,9 +361,16 @@ fn stream_directory_windows(
                                 } else {
                                     super::metadata::sized_mime(Path::new(&name), kind, raw.size)
                                 };
-                                (raw.is_readonly(), size, modified, mime, MetaState::Ready)
+                                (
+                                    raw.is_readonly(),
+                                    size,
+                                    modified,
+                                    mime,
+                                    MetaState::Ready,
+                                    extra,
+                                )
                             } else {
-                                (false, None, None, None, MetaState::Pending)
+                                (false, None, None, None, MetaState::Pending, None)
                             };
 
                             cur_entries.push(FileEntry {
@@ -365,6 +385,7 @@ fn stream_directory_windows(
                                 mime,
                                 icon: crate::model::SharedStr::default(),
                                 meta,
+                                extra,
                             });
                             if cur_entries.len() >= entry_batch {
                                 entry_batches.push(std::mem::replace(
@@ -485,13 +506,17 @@ fn stream_directory_windows(
             if let Some(bytes) = size {
                 outcome.stats.bytes += bytes;
             }
-            let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
-                let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
-                std::time::UNIX_EPOCH
-                    + std::time::Duration::new(
-                        since / 10_000_000,
-                        ((since % 10_000_000) * 100) as u32,
-                    )
+            let modified = filetime_to_system_time(raw.mtime_100ns);
+            let created = filetime_to_system_time(raw.ctime_100ns);
+            let accessed = filetime_to_system_time(raw.atime_100ns);
+            let extra = (created.is_some() || accessed.is_some()).then(|| {
+                Box::new(crate::model::EntryExtra {
+                    created,
+                    accessed,
+                    permissions: None,
+                    owner: None,
+                    group: None,
+                })
             });
             let mime = super::metadata::sized_mime(&entry_path, kind, raw.size);
             let icon = super::metadata::icon_name(&entry_path, &mime);
@@ -503,6 +528,7 @@ fn stream_directory_windows(
                 icon,
                 readonly: raw.is_readonly(),
                 meta: MetaState::Ready,
+                extra,
             });
         }
 
@@ -518,6 +544,7 @@ fn stream_directory_windows(
             mime: None,
             icon: crate::model::SharedStr::default(),
             meta: MetaState::Pending,
+            extra: None,
         });
 
         if batch.len() >= entry_batch {

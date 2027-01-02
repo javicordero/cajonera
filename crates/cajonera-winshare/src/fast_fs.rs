@@ -119,6 +119,10 @@ pub struct RawDirEntry {
     pub size: u64,
     /// Windows FILETIME as 100-ns ticks since 1601-01-01 UTC.
     pub mtime_100ns: u64,
+    /// Windows creation FILETIME as 100-ns ticks since 1601-01-01 UTC.
+    pub ctime_100ns: u64,
+    /// Windows last-access FILETIME as 100-ns ticks since 1601-01-01 UTC.
+    pub atime_100ns: u64,
 }
 
 impl RawDirEntry {
@@ -308,6 +312,8 @@ fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
                         reparse_tag,
                         size: info.end_of_file.max(0) as u64,
                         mtime_100ns: info.last_write_time.max(0) as u64,
+                        ctime_100ns: info.creation_time.max(0) as u64,
+                        atime_100ns: info.last_access_time.max(0) as u64,
                     });
                 }
             }
@@ -361,6 +367,10 @@ fn read_dir_find_first(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
             let size = ((data.nFileSizeHigh as u64) << 32) | (data.nFileSizeLow as u64);
             let mtime_100ns = ((data.ftLastWriteTime.dwHighDateTime as u64) << 32)
                 | (data.ftLastWriteTime.dwLowDateTime as u64);
+            let ctime_100ns = ((data.ftCreationTime.dwHighDateTime as u64) << 32)
+                | (data.ftCreationTime.dwLowDateTime as u64);
+            let atime_100ns = ((data.ftLastAccessTime.dwHighDateTime as u64) << 32)
+                | (data.ftLastAccessTime.dwLowDateTime as u64);
             let reparse_tag = if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
                 data.dwReserved0
             } else {
@@ -372,6 +382,8 @@ fn read_dir_find_first(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
                 reparse_tag,
                 size,
                 mtime_100ns,
+                ctime_100ns,
+                atime_100ns,
             });
         }
         // SAFETY: `handle.0` is a valid search handle and `data` is valid for writes.

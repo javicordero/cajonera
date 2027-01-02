@@ -2832,23 +2832,44 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         },
                     );
                     let default_sort_title = t("settings.default_sort");
+                    let mut sort_keys: Vec<SortKey> = vec![
+                        SortKey::Name,
+                        SortKey::Size,
+                        SortKey::Type,
+                        SortKey::Modified,
+                        SortKey::Extension,
+                        SortKey::Created,
+                        SortKey::Accessed,
+                        #[cfg(unix)]
+                        SortKey::Permissions,
+                        #[cfg(unix)]
+                        SortKey::Owner,
+                        #[cfg(unix)]
+                        SortKey::Group,
+                    ];
+                    if !sort_keys.contains(&c.views.default_sort) {
+                        sort_keys.push(c.views.default_sort);
+                    }
+                    let sort_labels: Vec<String> = sort_keys
+                        .iter()
+                        .map(|key| t(&format!("view.sort.{}", key.name())))
+                        .collect();
+                    let sort_label_refs: Vec<&str> =
+                        sort_labels.iter().map(String::as_str).collect();
+                    let selected_sort = sort_keys
+                        .iter()
+                        .position(|key| *key == c.views.default_sort)
+                        .unwrap_or_default();
+                    let sort_keys_for_cb = sort_keys.clone();
                     let default_sort = form.select(
                         "settings-default-sort",
                         &default_sort_title,
-                        &[
-                            &t("view.sort.name"),
-                            &t("view.sort.size"),
-                            &t("view.sort.type"),
-                            &t("view.sort.modified"),
-                        ],
-                        SortKey::ALL
-                            .iter()
-                            .position(|key| *key == c.views.default_sort)
-                            .unwrap_or_default(),
-                        |s, i| {
+                        &sort_label_refs,
+                        selected_sort,
+                        move |s, i| {
                             if let Some(Panel::Settings { config: d, .. }) =
                                 &mut s.shell.overlays.preferences
-                                && let Some(&key) = SortKey::ALL.get(i)
+                                && let Some(&key) = sort_keys_for_cb.get(i)
                             {
                                 d.views.default_sort = key;
                             }

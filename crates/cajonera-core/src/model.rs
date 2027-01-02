@@ -207,6 +207,32 @@ impl AsRef<Path> for SharedPath {
     }
 }
 
+/// Extended entry metadata populated during the metadata pass: creation time,
+/// last access time, Unix permissions, owner, and group. Stored behind
+/// `Option<Box<...>>` so [`FileEntry`] stays within 96 bytes on 64-bit targets.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntryExtra {
+    pub created: Option<SystemTime>,
+    pub accessed: Option<SystemTime>,
+    /// Unix permission mode bits (`mode & 0o7777`); `None` where unavailable (e.g. Windows).
+    pub permissions: Option<u32>,
+    /// Resolved owner name (or numeric uid) on Unix; `None` where unavailable.
+    pub owner: Option<SharedStr>,
+    /// Resolved group name (or numeric gid) on Unix; `None` where unavailable.
+    pub group: Option<SharedStr>,
+}
+
+impl EntryExtra {
+    /// Returns `true` when every field is `None`.
+    pub fn is_empty(&self) -> bool {
+        self.created.is_none()
+            && self.accessed.is_none()
+            && self.permissions.is_none()
+            && self.owner.is_none()
+            && self.group.is_none()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileEntry {
     pub id: EntryId,
@@ -223,6 +249,8 @@ pub struct FileEntry {
     /// Freedesktop icon name.
     pub icon: SharedStr,
     pub meta: MetaState,
+    /// Optional extended metadata (created/accessed times, permissions, owner, group).
+    pub extra: Option<Box<EntryExtra>>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -294,6 +322,43 @@ impl FileEntry {
     pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
         self.name.to_string_lossy()
     }
+
+    /// File extension from `name`, matching `Path::extension` (dotfiles without a second
+    /// dot have no extension).
+    #[inline]
+    pub fn extension(&self) -> Option<&OsStr> {
+        Path::new(&*self.name).extension()
+    }
+
+    /// Creation time when reported by the filesystem.
+    #[inline]
+    pub fn created(&self) -> Option<SystemTime> {
+        self.extra.as_ref().and_then(|e| e.created)
+    }
+
+    /// Last access time when reported by the filesystem.
+    #[inline]
+    pub fn accessed(&self) -> Option<SystemTime> {
+        self.extra.as_ref().and_then(|e| e.accessed)
+    }
+
+    /// Unix permission mode bits (`0o7777`) when reported by the platform.
+    #[inline]
+    pub fn permissions(&self) -> Option<u32> {
+        self.extra.as_ref().and_then(|e| e.permissions)
+    }
+
+    /// Resolved owner name (or numeric uid) on Unix.
+    #[inline]
+    pub fn owner(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.owner.as_deref())
+    }
+
+    /// Resolved group name (or numeric gid) on Unix.
+    #[inline]
+    pub fn group(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.group.as_deref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -311,6 +376,12 @@ pub enum SortBy {
     Size,
     Type,
     Modified,
+    Extension,
+    Created,
+    Accessed,
+    Permissions,
+    Owner,
+    Group,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

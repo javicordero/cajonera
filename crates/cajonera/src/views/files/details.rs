@@ -643,6 +643,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: MetaState::Ready,
+            extra: None,
         }
     }
 

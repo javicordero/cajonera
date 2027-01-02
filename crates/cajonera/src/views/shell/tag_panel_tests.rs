@@ -34,6 +34,7 @@ fn file(id: u32, name: &str) -> FileEntry {
         mime: None,
         icon: Default::default(),
         meta: MetaState::Ready,
+        extra: None,
     }
 }
 

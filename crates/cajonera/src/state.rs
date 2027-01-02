@@ -5544,6 +5544,12 @@ pub fn sort_from_config(config: &cajonera_core::config::Config) -> SortSpec {
         cajonera_core::config::SortKey::Size => SortBy::Size,
         cajonera_core::config::SortKey::Type => SortBy::Type,
         cajonera_core::config::SortKey::Modified => SortBy::Modified,
+        cajonera_core::config::SortKey::Extension => SortBy::Extension,
+        cajonera_core::config::SortKey::Created => SortBy::Created,
+        cajonera_core::config::SortKey::Accessed => SortBy::Accessed,
+        cajonera_core::config::SortKey::Permissions => SortBy::Permissions,
+        cajonera_core::config::SortKey::Owner => SortBy::Owner,
+        cajonera_core::config::SortKey::Group => SortBy::Group,
     };
     SortSpec {
         by,
@@ -5833,6 +5839,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Pending,
+            extra: None,
         }
     }
 

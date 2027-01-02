@@ -1973,6 +1973,7 @@ pub(crate) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEn
         }),
         icon: Default::default(),
         meta: cajonera_core::MetaState::Ready,
+        extra: None,
     }
 }
 
