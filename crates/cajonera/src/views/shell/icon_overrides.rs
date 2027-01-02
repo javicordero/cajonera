@@ -249,7 +249,7 @@ pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
         match result.unwrap_or_else(|e| Err(e.to_string())) {
             Ok(file_name) => match target {
                 IconJobTarget::Direct(key) => {
-                    apply_icon(s, &key, file_name);
+                    apply_icon(s, &key, file_name, true);
                 }
                 IconJobTarget::NameDialog(token) => {
                     let matches_dialog = s
@@ -305,7 +305,7 @@ pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
     true
 }
 
-fn apply_icon(s: &mut AppState, key: &str, file_name: String) -> bool {
+fn apply_icon(s: &mut AppState, key: &str, file_name: String, defer_cleanup: bool) -> bool {
     let Some(file) = s.config.as_mut() else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
@@ -324,7 +324,13 @@ fn apply_icon(s: &mut AppState, key: &str, file_name: String) -> bool {
             if let Some(old) = replaced
                 && old != file_name
             {
-                cleanup_unreferenced_files(s, &[old]);
+                if defer_cleanup {
+                    if !s.icon_cleanup_queue.contains(&old) {
+                        s.icon_cleanup_queue.push(old);
+                    }
+                } else {
+                    cleanup_unreferenced_files(s, &[old]);
+                }
             }
             refresh_sidebar_icons(s);
             true
@@ -341,7 +347,7 @@ fn apply_icon(s: &mut AppState, key: &str, file_name: String) -> bool {
 /// Persist `file_name` for `key`, or remove the override when `file_name` is `None`.
 pub(crate) fn apply_file_or_reset(s: &mut AppState, key: &str, file_name: Option<&str>) -> bool {
     match file_name {
-        Some(name) => apply_icon(s, key, name.to_owned()),
+        Some(name) => apply_icon(s, key, name.to_owned(), false),
         None => reset_icon(s, key),
     }
 }
