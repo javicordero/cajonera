@@ -125,7 +125,7 @@ members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-mmap", "c
 resolver = "3"
 
 [workspace.package]
-version = "0.15.0"
+version = "0.15.1"
 edition = "2024"
 rust-version = "1.100"
 
