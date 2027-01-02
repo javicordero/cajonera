@@ -463,6 +463,7 @@
   "ops.open_new_tab": "在新分頁中開啟",
   "ops.open_terminal": "在這裡開啟終端機",
   "ops.find_duplicates": "在這裡尋找重複檔案…",
+  "ops.customize_folder": "自訂資料夾…",
   "ops.change_icon": "變更圖示…",
   "ops.reset_icon": "重設圖示",
   "ops.icon_invalid": "該檔案不是可用的圖片",

@@ -1621,6 +1621,9 @@ pub(crate) fn open_section_row_menu(
             .action(MenuCmd::OpenTargetInNewTab)
             .target(path.clone()),
         MenuItemView::separator(),
+        MenuItemView::new("customize-folder", t("ops.customize_folder"))
+            .action(MenuCmd::CustomizeFolder)
+            .target(path.clone()),
         MenuItemView::new("change-icon", t("ops.change_icon"))
             .action(MenuCmd::ChangeIcon)
             .target(path.clone()),

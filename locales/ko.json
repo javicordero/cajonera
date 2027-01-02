@@ -463,6 +463,7 @@
   "ops.open_new_tab": "새 탭에서 열기",
   "ops.open_terminal": "여기에서 터미널 열기",
   "ops.find_duplicates": "여기에서 중복 파일 찾기…",
+  "ops.customize_folder": "폴더 사용자 지정…",
   "ops.change_icon": "아이콘 변경…",
   "ops.reset_icon": "아이콘 초기화",
   "ops.icon_invalid": "사용할 수 있는 이미지 파일이 아닙니다",

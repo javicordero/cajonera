@@ -463,6 +463,7 @@
   "ops.open_new_tab": "Abrir en una pestaña nueva",
   "ops.open_terminal": "Abrir terminal aquí",
   "ops.find_duplicates": "Buscar duplicados aquí…",
+  "ops.customize_folder": "Personalizar carpeta…",
   "ops.change_icon": "Cambiar icono…",
   "ops.reset_icon": "Restablecer icono",
   "ops.icon_invalid": "Ese archivo no es una imagen válida",

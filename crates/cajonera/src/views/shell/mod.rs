@@ -197,6 +197,8 @@ pub enum MenuCmd {
     SetDefaultApp,
     /// Set the default application from the item argument, then open with it.
     SetDefaultAndOpen,
+    /// Open Properties directly on the folder appearance tab (color, badge, image).
+    CustomizeFolder,
     /// Choose a custom sidebar icon image for the target.
     ChangeIcon,
     /// Remove the custom sidebar icon of the target.
@@ -3871,6 +3873,7 @@ mod tests {
                     "folder-view",
                     "select-all",
                     "",
+                    "customize-folder",
                     "properties"
                 ]
             );
@@ -3900,6 +3903,10 @@ mod tests {
             assert!(
                 !menu_keys(&menu).contains(&"change-icon"),
                 "files get no icon entry"
+            );
+            assert!(
+                !menu_keys(&menu).contains(&"customize-folder"),
+                "files get no folder appearance entry"
             );
         });
     }
@@ -4696,8 +4703,46 @@ mod tests {
                 menu_keys(menu)
             );
             assert!(
+                menu_item(menu, "customize-folder").enabled,
+                "folder offers Customize folder"
+            );
+            assert!(
                 menu_item(menu, "change-icon").enabled,
                 "folder offers Change icon"
+            );
+            let customize_pos = menu_keys(menu)
+                .iter()
+                .position(|k| *k == "customize-folder")
+                .unwrap();
+            let change_icon_pos = menu_keys(menu)
+                .iter()
+                .position(|k| *k == "change-icon")
+                .unwrap();
+            assert!(
+                customize_pos < change_icon_pos,
+                "Customize folder appears before Change icon"
+            );
+            let (x, y) = rt.find("menu/open").unwrap();
+            rt.wheel(x, y, -900.0);
+            let _ = rt.frame(0.5);
+            rt.click("menu/customize-folder");
+            let _ = rt.frame(0.016);
+            assert!(rt.state.shell.overlays.menu.is_none());
+            assert!(rt.state.shell.overlays.properties.is_some());
+            assert_eq!(
+                rt.state
+                    .shell
+                    .overlays
+                    .properties
+                    .as_ref()
+                    .unwrap()
+                    .paths
+                    .as_ref(),
+                &[root.join("sub")]
+            );
+            assert!(
+                rt.find("properties/style").is_some(),
+                "folder appearance tab is visible immediately"
             );
         });
     }

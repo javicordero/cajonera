@@ -1944,6 +1944,7 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "rename" | "rename-alias" | "section-rename" => &icons::RENAME,
         "share" => &icons::SHARE,
         "trash" | "delete" | "trash-delete" | "trash-empty" => &icons::TRASH,
+        "customize-folder" => &rune_kit::glyphs::FILE_IMAGE,
         "properties" | "sidebar-properties" => &icons::STATUS_INFO,
         "reload" | "trash-reload" => &icons::RELOAD,
         "add-bookmark" => &icons::BOOKMARK,

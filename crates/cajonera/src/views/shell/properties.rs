@@ -107,7 +107,11 @@ fn close(s: &mut AppState) {
 }
 
 pub(crate) fn open_properties(s: &mut AppState, targets: Vec<PathBuf>) {
-    open(s, targets, None)
+    open(s, targets, None, Tab::General)
+}
+
+pub(crate) fn open_folder_appearance(s: &mut AppState, path: PathBuf) {
+    open(s, vec![path], None, Tab::Style)
 }
 
 pub(super) fn open_volume(s: &mut AppState, path: &Path) {
@@ -115,15 +119,32 @@ pub(super) fn open_volume(s: &mut AppState, path: &Path) {
         s.push_toast(ToastLevel::Error, label("unavailable"));
         return;
     };
-    open(s, vec![path.to_owned()], Some(volume))
+    open(s, vec![path.to_owned()], Some(volume), Tab::General)
 }
 
-fn open(s: &mut AppState, targets: Vec<PathBuf>, volume: Option<Volume>) {
+fn folder_hex_edit(s: &AppState, path: &Path) -> rune::TextEdit {
+    let hex = super::icon_overrides::favorite_icon_key(path)
+        .and_then(|key| {
+            s.config
+                .as_ref()
+                .and_then(|f| f.config().icon_overrides.get(&format!("color:{key}")))
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    rune::TextEdit::new(hex)
+}
+
+fn open(s: &mut AppState, targets: Vec<PathBuf>, volume: Option<Volume>, tab: Tab) {
     if targets.is_empty() || matches!(s.property_task, Some(Task::Save(_) | Task::SaveAdmin(_))) {
         return;
     }
     close(s);
     let paths: Arc<[PathBuf]> = targets.into();
+    let folder_hex = if tab == Tab::Style && paths.len() == 1 {
+        folder_hex_edit(s, &paths[0])
+    } else {
+        rune::TextEdit::default()
+    };
     let mut view = PropertiesView {
         title: if let Some(v) = &volume {
             v.label.clone()
@@ -138,6 +159,8 @@ fn open(s: &mut AppState, targets: Vec<PathBuf>, volume: Option<Volume>) {
         },
         paths,
         volume,
+        tab,
+        folder_hex,
         ..Default::default()
     };
     let pending = view.clone();
@@ -171,9 +194,16 @@ pub(crate) fn poll(s: &mut AppState) -> bool {
                     return true;
                 };
                 let tab = view.tab;
+                let folder_hex = std::mem::take(&mut view.folder_hex);
                 *view = loaded;
                 if view.paths.len() > 1 {
                     view.tab = tab;
+                } else if tab == Tab::Style
+                    && view.kind == Some(EntryKind::Dir)
+                    && super::icon_overrides::favorite_icon_key(&view.paths[0]).is_some()
+                {
+                    view.tab = Tab::Style;
+                    view.folder_hex = folder_hex;
                 }
                 if view.size_row.is_some() {
                     let paths = view.paths.clone();
@@ -803,6 +833,52 @@ mod tests {
         });
         assert_eq!(view.rows[view.size_row.unwrap()].1, t("common.loading"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_folder_appearance_keeps_style_tab_and_color_hex_after_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Projects");
+        fs::create_dir_all(&folder).unwrap();
+        let key = super::super::icon_overrides::favorite_icon_key(&folder).unwrap();
+        let mut config = cajonera_core::config::ConfigFile::load(dir.path().join("config.toml"));
+        config
+            .config_mut()
+            .icon_overrides
+            .set(&format!("color:{key}"), "#14B8A6");
+        let mut state = AppState {
+            config: Some(config),
+            ..Default::default()
+        };
+        open_folder_appearance(&mut state, folder);
+        assert_eq!(
+            state.shell.overlays.properties.as_ref().unwrap().tab,
+            Tab::Style
+        );
+        assert_eq!(
+            state
+                .shell
+                .overlays
+                .properties
+                .as_ref()
+                .unwrap()
+                .folder_hex
+                .text,
+            "#14B8A6"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while matches!(state.properties_job, Some(Job::Metadata(_))) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "folder metadata timeout"
+            );
+            poll(&mut state);
+            std::thread::yield_now();
+        }
+        let view = state.shell.overlays.properties.as_ref().unwrap();
+        assert_eq!(view.tab, Tab::Style);
+        assert_eq!(view.kind, Some(EntryKind::Dir));
+        assert_eq!(view.folder_hex.text, "#14B8A6");
     }
 
     #[test]

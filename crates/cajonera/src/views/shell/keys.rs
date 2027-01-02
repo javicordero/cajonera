@@ -170,7 +170,7 @@ pub(super) fn menu_entry(
 /// The entries for the active pane's current selection and clipboard.
 /// With no selection this is the background menu (pane actions only);
 /// with a selection it is the element menu (selection actions first).
-pub(super) fn context_menu_model(s: &AppState) -> MenuView {
+pub(crate) fn context_menu_model(s: &AppState) -> MenuView {
     let selection = s
         .files_pane()
         .map(|files| files.summary().count)
@@ -400,6 +400,23 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         if !custom.is_empty() {
             menu.items.extend(custom);
             menu.items.push(MenuItemView::separator());
+        }
+        if let Some(folder) = s
+            .active_folder()
+            .filter(|p| super::icon_overrides::favorite_icon_key(p).is_some())
+        {
+            menu.items.push(
+                menu_entry(
+                    "customize-folder",
+                    t("ops.customize_folder"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::CustomizeFolder,
+                )
+                .target(folder.to_path_buf()),
+            );
         }
         menu.items.push(properties_entry(s));
         return menu;
@@ -760,6 +777,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             }
         }
         items.push(menu_entry(
+            "customize-folder",
+            t("ops.customize_folder"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::CustomizeFolder,
+        ));
+        items.push(menu_entry(
             "change-icon",
             t("ops.change_icon"),
             None,
@@ -1000,6 +1026,7 @@ fn needs_disk(cmd: MenuCmd) -> bool {
             | MenuCmd::OpenWith
             | MenuCmd::SetDefaultApp
             | MenuCmd::FindDuplicates
+            | MenuCmd::CustomizeFolder
             | MenuCmd::Properties
             | MenuCmd::CompressMenu
             | MenuCmd::CompressFormat(_)
@@ -1398,6 +1425,20 @@ pub(super) fn run_menu_cmd_on(
             if let (Some(path), Some(desktop_id)) = (target, arg) {
                 let set_default = cmd == MenuCmd::SetDefaultAndOpen;
                 launch_with_app(s, path.to_path_buf(), desktop_id.to_owned(), set_default);
+            }
+        }
+        MenuCmd::CustomizeFolder => {
+            let path = target
+                .map(Path::to_path_buf)
+                .or_else(|| {
+                    (!s.selection_in_order().is_empty())
+                        .then(|| cursor_path(s))
+                        .flatten()
+                })
+                .or_else(|| s.active_folder().map(Path::to_path_buf));
+            if let Some(path) = path {
+                super::properties::open_folder_appearance(s, path);
+                tx.request_poll();
             }
         }
         MenuCmd::ChangeIcon => {

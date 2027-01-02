@@ -151,6 +151,8 @@ pub const ALL: &[Scene] = &[
     ("network-connect", network_connect),
     ("network-connect-sftp", network_connect_sftp),
     ("properties", properties),
+    ("properties-folder-appearance", properties_folder_appearance),
+    ("folder-customize-menu", folder_customize_menu),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
@@ -1825,6 +1827,37 @@ fn properties(state: &mut AppState) {
     files(state);
     let target = std::env::temp_dir().join("cajonera-scene-files/README.md");
     crate::views::shell::properties::open_properties(state, vec![target]);
+}
+
+fn properties_folder_appearance(state: &mut AppState) {
+    files(state);
+    let target = std::env::temp_dir().join("cajonera-scene-files/projects");
+    let _ = std::fs::create_dir_all(&target);
+    crate::views::shell::properties::open_folder_appearance(state, target);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while state.properties_job.is_some() && std::time::Instant::now() < deadline {
+        crate::views::shell::properties::poll(state);
+        std::thread::yield_now();
+    }
+}
+
+fn folder_customize_menu(state: &mut AppState) {
+    files(state);
+    let view = state.files_pane_mut();
+    view.set_mode(cajonera_core::ViewMode::List);
+    let folder = view
+        .entries()
+        .iter()
+        .find(|entry| entry.kind.is_dir())
+        .map(|entry| entry.path());
+    if let Some(target) = folder {
+        view.files_mut().selection.select_only(&target);
+    }
+    let menu = crate::views::shell::keys::context_menu_model(state);
+    state
+        .shell
+        .overlays
+        .open_menu(menu, Some((420.0, 96.0)), None);
 }
 
 fn undo_history(state: &mut AppState) {
