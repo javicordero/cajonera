@@ -19,11 +19,20 @@ use super::{ActionSource, CustomAction, Dependency, SelectionRule, parser};
 /// Prefix used for stable IDs of actions loaded from KDE Service Menus.
 pub const KDE_ID_PREFIX: &str = "kde:";
 
+/// One directory searched for KDE/KIO Service Menu `.desktop` files.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServiceMenuDir {
+    pub path: PathBuf,
+    /// When true (user-local `$XDG_DATA_HOME` directories on Unix), `.desktop` files must
+    /// have the Unix executable bit set (`mode & 0o111 != 0`) to be trusted, matching KDE/KIO.
+    pub require_executable: bool,
+}
+
 /// Return the standard KDE/KIO Service Menu directories in priority order.
 ///
 /// On non-Linux platforms this returns an empty list.
 #[cfg(target_os = "linux")]
-pub fn default_service_menu_dirs() -> Vec<PathBuf> {
+pub fn default_service_menu_dirs() -> Vec<ServiceMenuDir> {
     let data_home = non_empty_env("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| crate::platform::home_dir().map(|home| home.join(".local").join("share")));
@@ -41,20 +50,31 @@ pub fn default_service_menu_dirs() -> Vec<PathBuf> {
             ]
         });
 
-    let mut bases = Vec::new();
+    let mut bases: Vec<(PathBuf, bool)> = Vec::new();
     let mut seen = HashSet::new();
-    for base in data_home.into_iter().chain(data_dirs) {
+    if let Some(home) = data_home
+        && seen.insert(home.clone())
+    {
+        bases.push((home, true));
+    }
+    for base in data_dirs {
         if seen.insert(base.clone()) {
-            bases.push(base);
+            bases.push((base, false));
         }
     }
 
     let mut dirs = Vec::with_capacity(bases.len() * 2);
-    for base in &bases {
-        dirs.push(base.join("kio").join("servicemenus"));
+    for (base, require_executable) in &bases {
+        dirs.push(ServiceMenuDir {
+            path: base.join("kio").join("servicemenus"),
+            require_executable: *require_executable,
+        });
     }
-    for base in &bases {
-        dirs.push(base.join("kservices5").join("ServiceMenus"));
+    for (base, require_executable) in &bases {
+        dirs.push(ServiceMenuDir {
+            path: base.join("kservices5").join("ServiceMenus"),
+            require_executable: *require_executable,
+        });
     }
     dirs
 }
@@ -63,7 +83,7 @@ pub fn default_service_menu_dirs() -> Vec<PathBuf> {
 ///
 /// On non-Linux platforms this returns an empty list.
 #[cfg(not(target_os = "linux"))]
-pub fn default_service_menu_dirs() -> Vec<PathBuf> {
+pub fn default_service_menu_dirs() -> Vec<ServiceMenuDir> {
     Vec::new()
 }
 
@@ -134,12 +154,14 @@ pub fn system_locales() -> Vec<String> {
 ///
 /// Files with the same filename in higher-priority directories shadow lower-priority ones,
 /// even if the higher-priority file is `Hidden=true` or `NoDisplay=true`.
-pub fn load_service_menus_from(dirs: &[PathBuf], locales: &[String]) -> Vec<CustomAction> {
+/// In directories with `require_executable = true`, non-executable `.desktop` files are
+/// ignored on Unix to match KDE/KIO's local service menu authorization rule.
+pub fn load_service_menus_from(dirs: &[ServiceMenuDir], locales: &[String]) -> Vec<CustomAction> {
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut actions = Vec::new();
 
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = std::fs::read_dir(&dir.path) else {
             continue;
         };
         let mut files: Vec<(String, PathBuf)> = entries
@@ -156,6 +178,9 @@ pub fn load_service_menus_from(dirs: &[PathBuf], locales: &[String]) -> Vec<Cust
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         for (file_name, path) in files {
+            if dir.require_executable && !is_authorized_local_menu(&path) {
+                continue;
+            }
             if !seen_files.insert(file_name.clone()) {
                 continue;
             }
@@ -167,6 +192,19 @@ pub fn load_service_menus_from(dirs: &[PathBuf], locales: &[String]) -> Vec<Cust
     }
 
     actions
+}
+
+#[cfg(unix)]
+fn is_authorized_local_menu(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_authorized_local_menu(_path: &Path) -> bool {
+    true
 }
 
 /// Whether `path` has a `.desktop` extension.
@@ -310,7 +348,13 @@ pub fn parse_service_menu_str(
 
     for key in ["X-KDE-ServiceTypes", "ServiceTypes"] {
         if let Some(raw) = entry.get(key) {
-            let tokens = parser::parse_list(raw);
+            // Legacy KDE ServiceTypes can be comma- or semicolon-separated.
+            let tokens: Vec<String> = raw
+                .split([';', ','])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
             if !tokens.is_empty() {
                 let mut is_popup_menu = false;
                 let mut has_mime = false;
@@ -487,8 +531,19 @@ fn selection_rule_for(
         (Some(0), Some(0)) => return SelectionRule::None,
         (Some(1), Some(1)) | (None, Some(1)) => return SelectionRule::Single,
         (Some(n), Some(m)) if n == m && n > 1 => return SelectionRule::Exact(n),
-        (Some(n), None) if n >= 2 => return SelectionRule::Multiple,
-        (Some(_), _) | (_, Some(_)) => return SelectionRule::Any,
+        (Some(2), None) => return SelectionRule::Multiple,
+        (Some(min), max) => {
+            return SelectionRule::Range {
+                min: Some(min),
+                max,
+            };
+        }
+        (None, Some(max)) => {
+            return SelectionRule::Range {
+                min: Some(1),
+                max: Some(max),
+            };
+        }
         (None, None) => {}
     }
 

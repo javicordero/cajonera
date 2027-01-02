@@ -158,7 +158,7 @@ impl SelectionChoice {
 
     fn from_rule(rule: SelectionRule) -> (Self, String) {
         match rule {
-            SelectionRule::Any => (Self::Any, "2".to_owned()),
+            SelectionRule::Any | SelectionRule::Range { .. } => (Self::Any, "2".to_owned()),
             SelectionRule::Single => (Self::Single, "1".to_owned()),
             SelectionRule::Multiple => (Self::Multiple, "2".to_owned()),
             SelectionRule::None => (Self::None, "0".to_owned()),
@@ -1477,7 +1477,7 @@ mod tests {
         std::fs::write(&desktop_path, desktop_text).unwrap();
 
         let mut s = state_with_paths(dir.path());
-        s.custom_actions.service_menu_dirs = Some(vec![kde_dir]);
+        s.custom_actions.service_menu_dirs = Some(vec![kde_dir.clone()]);
         s.custom_actions.library = store_for(&s).unwrap().load();
         select(&mut s, file);
 
@@ -1508,5 +1508,20 @@ mod tests {
             desktop_text
         );
         assert!(menu_entries(&s).is_empty());
+
+        // Folder KDE service menus appear on empty-folder background context menus.
+        let dir_desktop = kde_dir.join("open-folder.desktop");
+        std::fs::write(
+            &dir_desktop,
+            "[Desktop Entry]\nType=Service\nMimeType=inode/directory;\nActions=open;\n\n[Desktop Action open]\nName=Inspect folder\nExec=echo %f\n",
+        )
+        .unwrap();
+        s.custom_actions.library = store_for(&s).unwrap().load();
+        s.files_pane_mut().files_mut().selection.clear();
+        let bg_entries = menu_entries(&s);
+        assert!(
+            bg_entries.iter().any(|item| item.label == "Inspect folder"),
+            "expected folder KDE menu on empty background, got: {bg_entries:?}"
+        );
     }
 }

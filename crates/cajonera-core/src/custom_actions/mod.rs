@@ -27,7 +27,7 @@ pub use exec::{
     expand_action, expand_exec, expand_name, path_to_file_uri, preview_command, run_action,
 };
 pub use kde::{
-    KDE_ID_PREFIX, default_service_menu_dirs, is_desktop_file, is_kde_action_id,
+    KDE_ID_PREFIX, ServiceMenuDir, default_service_menu_dirs, is_desktop_file, is_kde_action_id,
     load_service_menus_from, parse_service_menu_str, system_locales,
 };
 pub use matching::{
@@ -66,6 +66,11 @@ pub enum SelectionRule {
     None,
     /// Exact item count (e.g. `Selection=2`).
     Exact(usize),
+    /// Inclusive selection count bounds (used by KDE `X-KDE-MinNumberOfUrls` / `X-KDE-MaxNumberOfUrls`).
+    Range {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
 }
 
 impl SelectionRule {
@@ -77,6 +82,7 @@ impl SelectionRule {
             Self::Any => "any".to_owned(),
             Self::None => "none".to_owned(),
             Self::Exact(n) => n.to_string(),
+            Self::Range { .. } => "any".to_owned(),
         }
     }
 }
@@ -400,7 +406,7 @@ impl ActionLibrary {
 #[derive(Clone, Debug)]
 pub struct ActionStore {
     dir: PathBuf,
-    service_menu_dirs: Vec<PathBuf>,
+    service_menu_dirs: Vec<ServiceMenuDir>,
     locales: Vec<String>,
 }
 
@@ -427,6 +433,26 @@ impl ActionStore {
     pub fn with_service_menu_dirs(
         dir: impl Into<PathBuf>,
         service_menu_dirs: Vec<PathBuf>,
+        locales: Vec<String>,
+    ) -> Self {
+        Self::with_service_menu_sources(
+            dir,
+            service_menu_dirs
+                .into_iter()
+                .map(|path| ServiceMenuDir {
+                    path,
+                    require_executable: false,
+                })
+                .collect(),
+            locales,
+        )
+    }
+
+    /// Store with explicit KDE Service Menu sources (including per-directory executable
+    /// authorization requirements).
+    pub fn with_service_menu_sources(
+        dir: impl Into<PathBuf>,
+        service_menu_dirs: Vec<ServiceMenuDir>,
         locales: Vec<String>,
     ) -> Self {
         Self {

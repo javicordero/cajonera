@@ -1238,3 +1238,150 @@ fn kde_discovery_shadows_by_filename_and_store_persists_toggle_and_order() {
         std::io::ErrorKind::PermissionDenied
     );
 }
+
+#[test]
+fn kde_comma_separated_servicetypes_url_bounds_mime_inheritance_and_background_folder() {
+    // 1. Comma-separated legacy ServiceTypes.
+    let comma = r#"
+[Desktop Entry]
+Type=Service
+ServiceTypes=KonqPopupMenu/Plugin,all/allfiles
+Actions=run;
+
+[Desktop Action run]
+Name=Run on files
+Exec=echo %F
+"#;
+    let parsed = parse_service_menu_str(comma, "comma.desktop", Path::new("comma.desktop"), &[]);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].mimetypes, vec!["all/allfiles"]);
+
+    // 2. Arbitrary X-KDE-MinNumberOfUrls / X-KDE-MaxNumberOfUrls bounds.
+    let bounded = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+X-KDE-MinNumberOfUrls=3
+X-KDE-MaxNumberOfUrls=5
+Actions=batch;
+
+[Desktop Action batch]
+Name=Batch
+Exec=batch %F
+"#;
+    let parsed = parse_service_menu_str(bounded, "b.desktop", Path::new("b.desktop"), &[]);
+    assert_eq!(
+        parsed[0].selection,
+        SelectionRule::Range {
+            min: Some(3),
+            max: Some(5)
+        }
+    );
+    assert!(!matches_selection(parsed[0].selection, 2));
+    assert!(matches_selection(parsed[0].selection, 3));
+    assert!(matches_selection(parsed[0].selection, 5));
+    assert!(!matches_selection(parsed[0].selection, 6));
+
+    // 3. MIME inheritance (built-in rules + custom subclasses table).
+    let json_file = item("/tmp/config.json", false, Some("application/json"));
+    let svg_file = item("/tmp/logo.svg", false, Some("image/svg+xml"));
+    assert!(matches_mimetypes(
+        &["text/plain".into()],
+        std::slice::from_ref(&json_file)
+    ));
+    assert!(matches_mimetypes(
+        &["application/xml".into()],
+        std::slice::from_ref(&svg_file)
+    ));
+    assert!(matches_mimetypes(
+        &["text/plain".into()],
+        std::slice::from_ref(&svg_file)
+    ));
+
+    let mut subclasses = std::collections::HashMap::new();
+    matching::parse_subclasses_into("application/x-custom text/plain\n", &mut subclasses);
+    assert!(matching::mime_matches_pattern_with_subclasses(
+        "application/x-custom",
+        "text/plain",
+        &subclasses
+    ));
+    assert!(!matching::mime_matches_pattern_with_subclasses(
+        "application/octet-stream",
+        "text/plain",
+        &subclasses
+    ));
+
+    // 4. Empty-folder background context targets current_dir for KDE folder menus.
+    let folder_menu = r#"
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=term;
+
+[Desktop Action term]
+Name=Open here
+Exec=tool %F -- %f
+"#;
+    let folder_action =
+        &parse_service_menu_str(folder_menu, "dir.desktop", Path::new("dir.desktop"), &[])[0];
+    let file_only_menu = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+Actions=stat;
+
+[Desktop Action stat]
+Name=Stat file
+Exec=stat %f
+"#;
+    let file_only_action =
+        &parse_service_menu_str(file_only_menu, "f.desktop", Path::new("f.desktop"), &[])[0];
+
+    let bg_ctx = ActionContext {
+        current_dir: PathBuf::from("/home/user/project"),
+        selection: Vec::new(),
+    };
+    assert!(is_applicable(folder_action, &bg_ctx));
+    assert!(!is_applicable(file_only_action, &bg_ctx));
+    let expanded = expand_action(folder_action, &bg_ctx).unwrap();
+    assert_eq!(
+        expanded.args,
+        vec!["/home/user/project", "--", "/home/user/project"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn kde_local_service_menus_require_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let local_dir = dir.path().join("local-kio");
+    std::fs::create_dir_all(&local_dir).unwrap();
+
+    let untrusted = local_dir.join("untrusted.desktop");
+    std::fs::write(
+        &untrusted,
+        "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=a;\n[Desktop Action a]\nName=Untrusted\nExec=echo %f\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&untrusted, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let trusted = local_dir.join("trusted.desktop");
+    std::fs::write(
+        &trusted,
+        "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=a;\n[Desktop Action a]\nName=Trusted\nExec=echo %f\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&trusted, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let loaded = load_service_menus_from(
+        &[ServiceMenuDir {
+            path: local_dir,
+            require_executable: true,
+        }],
+        &[],
+    );
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].name, "Trusted");
+}

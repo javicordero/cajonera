@@ -224,7 +224,16 @@ pub fn expand_action(
             path: &action.path,
             icon: action.icon.as_deref(),
         };
-        return expand_tokens_with_flavor(&tokenize_exec(&action.exec, true)?, ctx, flavor);
+        let effective = if ctx.selection.is_empty() && action.selection != SelectionRule::None {
+            Some(ActionContext {
+                current_dir: ctx.current_dir.clone(),
+                selection: super::matching::effective_selection(action, ctx),
+            })
+        } else {
+            None
+        };
+        let target_ctx = effective.as_ref().unwrap_or(ctx);
+        return expand_tokens_with_flavor(&tokenize_exec(&action.exec, true)?, target_ctx, flavor);
     }
 
     let Some(line) = action
@@ -1397,6 +1406,12 @@ fn sample_context(action: &CustomAction) -> ActionContext {
         SelectionRule::Exact(n) => (1..=n.min(4))
             .map(|i| make_item(&format!("item-{i}")))
             .collect(),
+        SelectionRule::Range { min, max } => {
+            let count = min.unwrap_or(1).max(1).min(max.unwrap_or(4)).min(4);
+            (1..=count)
+                .map(|i| make_item(&format!("item-{i}")))
+                .collect()
+        }
     };
 
     ActionContext {
