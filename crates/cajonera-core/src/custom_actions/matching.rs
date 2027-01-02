@@ -68,13 +68,28 @@ pub fn matches_extensions(tokens: &[ExtensionToken], items: &[ActionItem]) -> bo
     })
 }
 
-/// Whether every item in `items` satisfies at least one pattern in `patterns`.
+/// Whether every item in `items` satisfies `patterns`.
 ///
 /// Supports exact MIME types (`application/pdf`), wildcard subtypes (`image/*`),
-/// and catch-all wildcards (`*/*` or `*`). Directories are matched as `inode/directory`.
+/// catch-all wildcards (`*/*`, `*`, KDE `all/all`), regular-file catch-all
+/// (`all/allfiles`), and negated exclusions (`!inode/directory`). Directories are
+/// matched as `inode/directory`.
 pub fn matches_mimetypes(patterns: &[String], items: &[ActionItem]) -> bool {
     if patterns.is_empty() || items.is_empty() {
         return true;
+    }
+
+    let mut includes = Vec::new();
+    let mut excludes = Vec::new();
+    for raw in patterns {
+        let trimmed = raw.trim();
+        if let Some(neg) = trimmed.strip_prefix('!') {
+            if !neg.is_empty() {
+                excludes.push(neg);
+            }
+        } else if !trimmed.is_empty() {
+            includes.push(trimmed);
+        }
     }
 
     items.iter().all(|item| {
@@ -89,20 +104,31 @@ pub fn matches_mimetypes(patterns: &[String], items: &[ActionItem]) -> bool {
                 .unwrap_or(crate::mime::OCTET_STREAM);
             inferred
         };
-        patterns
+        if excludes
             .iter()
             .any(|pattern| mime_matches_pattern(mime, pattern))
+        {
+            return false;
+        }
+        includes.is_empty()
+            || includes
+                .iter()
+                .any(|pattern| mime_matches_pattern(mime, pattern))
     })
 }
 
-/// Match a concrete MIME string against a pattern (`image/*`, `text/plain`, `*/*`).
+/// Match a concrete MIME string against a pattern (`image/*`, `text/plain`, `*/*`,
+/// `all/all`, `all/allfiles`).
 pub fn mime_matches_pattern(mime: &str, pattern: &str) -> bool {
     let pattern = pattern.trim();
     if pattern.is_empty() {
         return false;
     }
-    if pattern == "*" || pattern == "*/*" {
+    if pattern == "*" || pattern == "*/*" || pattern.eq_ignore_ascii_case("all/all") {
         return true;
+    }
+    if pattern.eq_ignore_ascii_case("all/allfiles") {
+        return !mime.eq_ignore_ascii_case("inode/directory");
     }
     if let Some(prefix) = pattern.strip_suffix("/*") {
         let Some((mime_type, _)) = mime.split_once('/') else {

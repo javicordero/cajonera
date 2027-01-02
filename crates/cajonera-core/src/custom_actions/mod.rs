@@ -11,6 +11,7 @@
 //! injection. See [`exec`] for explicit shell invocations (`sh -c ...`).
 
 pub mod exec;
+pub mod kde;
 pub mod matching;
 pub mod parser;
 #[cfg(test)]
@@ -22,8 +23,12 @@ use std::path::{Path, PathBuf};
 use crate::config::atomic_write;
 
 pub use exec::{
-    CommandPreview, ExecError, ExecutionOutcome, ExpandedCommand, StartError, expand_action,
-    expand_exec, expand_name, path_to_file_uri, preview_command, run_action,
+    CommandPreview, ExecError, ExecutionOutcome, ExpandedCommand, StartError, display_name,
+    expand_action, expand_exec, expand_name, path_to_file_uri, preview_command, run_action,
+};
+pub use kde::{
+    KDE_ID_PREFIX, default_service_menu_dirs, is_desktop_file, is_kde_action_id,
+    load_service_menus_from, parse_service_menu_str, system_locales,
 };
 pub use matching::{
     DependencyStatus, check_dependencies, check_dependencies_with_path, dependency_statuses,
@@ -34,6 +39,18 @@ pub use parser::{parse_action_str, serialize_action, update_action_text};
 
 /// File name of the order persistence file inside the actions directory.
 const ORDER_FILE: &str = "order.txt";
+/// File name of disabled KDE Service Menu action IDs inside the actions directory.
+const DISABLED_KDE_FILE: &str = "disabled-kde.txt";
+
+/// Where a custom action definition came from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ActionSource {
+    /// User-managed `.action` / `.nemo_action` file in Cajonera's actions directory.
+    #[default]
+    UserAction,
+    /// Read-only KDE/KIO Service Menu (`.desktop` with `Type=Service`).
+    KdeServiceMenu,
+}
 
 /// Selection cardinality rule (`Selection=`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -137,8 +154,10 @@ pub struct ActionIssue {
 /// One custom action definition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CustomAction {
-    /// Stable identifier derived from the file name (e.g. `open-vscode.action`).
+    /// Stable identifier derived from the file name (e.g. `open-vscode.action` or `kde:ark.desktop#extract`).
     pub id: String,
+    /// Origin of the action (user-managed `.action` or read-only KDE Service Menu).
+    pub source: ActionSource,
     /// Backing file path on disk (empty for unsaved drafts).
     pub path: PathBuf,
     /// Display label (`Name=`); supports placeholders.
@@ -170,6 +189,7 @@ impl CustomAction {
     pub fn new_draft() -> Self {
         Self {
             id: String::new(),
+            source: ActionSource::UserAction,
             path: PathBuf::new(),
             name: String::new(),
             exec: String::new(),
@@ -183,6 +203,11 @@ impl CustomAction {
             active: true,
             issues: Vec::new(),
         }
+    }
+
+    /// Whether this action comes from a read-only KDE/KIO Service Menu.
+    pub fn is_kde_service_menu(&self) -> bool {
+        self.source == ActionSource::KdeServiceMenu
     }
 
     /// Whether nothing prevents running the action.
@@ -275,6 +300,7 @@ impl ActionTemplate {
     pub fn to_action(&self, name: String) -> CustomAction {
         CustomAction {
             id: String::new(),
+            source: ActionSource::UserAction,
             path: PathBuf::new(),
             name,
             exec: self.exec.to_owned(),
@@ -369,52 +395,90 @@ impl ActionLibrary {
     }
 }
 
-/// Disk-backed store for `*.action` / `*.nemo_action` files and their display order.
+/// Disk-backed store for `*.action` / `*.nemo_action` files, optional KDE/KIO Service
+/// Menus, their active state, and their display order.
 #[derive(Clone, Debug)]
 pub struct ActionStore {
     dir: PathBuf,
+    service_menu_dirs: Vec<PathBuf>,
+    locales: Vec<String>,
 }
 
 impl ActionStore {
+    /// Store for user `.action` / `.nemo_action` files only (no system KDE Service Menus).
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            service_menu_dirs: Vec::new(),
+            locales: Vec::new(),
+        }
+    }
+
+    /// Store for user actions plus the platform's KDE/KIO Service Menus (Linux only).
+    pub fn with_system_service_menus(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            service_menu_dirs: default_service_menu_dirs(),
+            locales: system_locales(),
+        }
+    }
+
+    /// Store with explicit KDE Service Menu search directories and locales (useful for tests).
+    pub fn with_service_menu_dirs(
+        dir: impl Into<PathBuf>,
+        service_menu_dirs: Vec<PathBuf>,
+        locales: Vec<String>,
+    ) -> Self {
+        Self {
+            dir: dir.into(),
+            service_menu_dirs,
+            locales,
+        }
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Load all `*.action` and `*.nemo_action` files from the directory, ordered by `order.txt`.
+    /// Load all `*.action` / `*.nemo_action` files and configured KDE Service Menus,
+    /// applying persisted active states and display order from `order.txt`.
     pub fn load(&self) -> ActionLibrary {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return ActionLibrary::default();
-        };
-
         let mut loaded = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() || !is_action_file(&path) {
-                continue;
+
+        if let Ok(entries) = std::fs::read_dir(&self.dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() || !is_action_file(&path) {
+                    continue;
+                }
+                let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let id = file_name.to_owned();
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => {
+                        loaded.push(parse_action_str(&content, id, path));
+                    }
+                    Err(error) => {
+                        let mut action = CustomAction::new_draft();
+                        action.id = id;
+                        action.path = path;
+                        action.active = false;
+                        action.issues.push(ActionIssue {
+                            line: None,
+                            kind: IssueKind::Unreadable(error.to_string()),
+                        });
+                        loaded.push(action);
+                    }
+                }
             }
-            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let id = file_name.to_owned();
-            match std::fs::read_to_string(&path) {
-                Ok(content) => {
-                    loaded.push(parse_action_str(&content, id, path));
-                }
-                Err(error) => {
-                    let mut action = CustomAction::new_draft();
-                    action.id = id;
-                    action.path = path;
-                    action.active = false;
-                    action.issues.push(ActionIssue {
-                        line: None,
-                        kind: IssueKind::Unreadable(error.to_string()),
-                    });
-                    loaded.push(action);
-                }
+        }
+
+        if !self.service_menu_dirs.is_empty() {
+            let disabled = self.read_disabled_kde();
+            for mut action in load_service_menus_from(&self.service_menu_dirs, &self.locales) {
+                action.active = !disabled.contains(&action.id);
+                loaded.push(action);
             }
         }
 
@@ -425,6 +489,12 @@ impl ActionStore {
 
     /// Save (create or update) an action file atomically and return it as it was written.
     pub fn save_action(&self, action: &CustomAction) -> std::io::Result<CustomAction> {
+        if action.is_kde_service_menu() || is_kde_action_id(&action.id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "KDE Service Menus are read-only",
+            ));
+        }
         let mut saved = action.clone();
         if saved.id.is_empty() {
             saved.id = self.unique_filename(&saved.name);
@@ -440,7 +510,26 @@ impl ActionStore {
     }
 
     /// Turn an action on or off, changing nothing else in its file.
+    ///
+    /// For read-only KDE Service Menu actions, persists the toggle in `disabled-kde.txt`
+    /// without touching the `.desktop` file on disk.
     pub fn set_active(&self, id: &str, active: bool) -> std::io::Result<CustomAction> {
+        if is_kde_action_id(id) {
+            let mut disabled = self.read_disabled_kde();
+            if active {
+                disabled.remove(id);
+            } else {
+                disabled.insert(id.to_owned());
+            }
+            self.write_disabled_kde(&disabled)?;
+            let mut action = self
+                .load()
+                .find(id)
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, id))?;
+            action.active = active;
+            return Ok(action);
+        }
         let path = self.dir.join(id);
         let original = std::fs::read_to_string(&path)?;
         let mut action = parse_action_str(&original, id.to_owned(), path.clone());
@@ -450,8 +539,14 @@ impl ActionStore {
         Ok(parse_action_str(&content, id.to_owned(), path))
     }
 
-    /// Delete an action file from disk.
+    /// Delete a user action file from disk. Refuses to delete read-only KDE Service Menus.
     pub fn delete_action(&self, id: &str) -> std::io::Result<()> {
+        if is_kde_action_id(id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "KDE Service Menus are read-only",
+            ));
+        }
         let path = self.dir.join(id);
         if path.exists() {
             std::fs::remove_file(path)?;
@@ -469,6 +564,28 @@ impl ActionStore {
             }
         }
         atomic_write(&self.dir.join(ORDER_FILE), content.as_bytes())
+    }
+
+    fn read_disabled_kde(&self) -> HashSet<String> {
+        let Ok(text) = std::fs::read_to_string(self.dir.join(DISABLED_KDE_FILE)) else {
+            return HashSet::new();
+        };
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn write_disabled_kde(&self, disabled: &HashSet<String>) -> std::io::Result<()> {
+        let mut ids: Vec<&str> = disabled.iter().map(String::as_str).collect();
+        ids.sort_unstable();
+        let mut content = String::new();
+        for id in ids {
+            content.push_str(id);
+            content.push('\n');
+        }
+        atomic_write(&self.dir.join(DISABLED_KDE_FILE), content.as_bytes())
     }
 
     fn read_order(&self) -> Vec<String> {

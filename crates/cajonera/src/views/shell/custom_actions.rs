@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use cajonera_core::ToastLevel;
 use cajonera_core::config::TERMINAL_AUTO;
 use cajonera_core::custom_actions::{
-    ActionContext, ActionIssue, ActionItem, ActionLibrary, ActionStore, ActionTemplate,
-    CustomAction, Dependency, ExecError, ExecutionOutcome, IssueKind, SelectionRule, StartError,
-    TEMPLATES, dependency_statuses, expand_name, parser, preview_command, run_action,
+    ActionContext, ActionIssue, ActionItem, ActionLibrary, ActionSource, ActionStore,
+    ActionTemplate, CustomAction, Dependency, ExecError, ExecutionOutcome, IssueKind,
+    SelectionRule, StartError, TEMPLATES, dependency_statuses, display_name, parser,
+    preview_command, run_action,
 };
 use rune::{El, col, row};
 
@@ -29,6 +30,9 @@ pub struct CustomActionsUi {
     pub running: Vec<rune::task::Reply<(String, ExecutionOutcome)>>,
     pub reload_job: Option<rune::task::Reply<ActionLibrary>>,
     pub settings: CustomActionsSettingsState,
+    /// Optional override for KDE Service Menu discovery directories (tests only).
+    #[cfg(test)]
+    pub(crate) service_menu_dirs: Option<Vec<std::path::PathBuf>>,
     checked: DependencyCache,
 }
 
@@ -236,6 +240,7 @@ impl ActionEditorState {
         let icon = self.icon.text.trim();
         CustomAction {
             id: self.original_id.clone().unwrap_or_default(),
+            source: ActionSource::UserAction,
             path: Default::default(),
             name: self.name.text.trim().to_owned(),
             exec: self.exec.text.trim().to_owned(),
@@ -315,7 +320,7 @@ pub(super) fn menu_entries(s: &AppState) -> Vec<MenuItemView> {
     let mut group_indices: HashMap<String, usize> = HashMap::new();
 
     for action in applicable {
-        let label = expand_name(&action.name, &ctx);
+        let label = display_name(action, &ctx);
         let item = MenuItemView::new(&format!("custom-action/{}", action.id), label)
             .action(MenuCmd::RunCustomAction)
             .arg(action.id.clone());
@@ -369,7 +374,7 @@ pub(super) fn run(s: &mut AppState, action_id: &str) {
     let Some(ctx) = action_context(s) else {
         return;
     };
-    let display_name = expand_name(&action.name, &ctx);
+    let display = display_name(&action, &ctx);
     let fallback_name = action.name.clone();
     let configured_terminal = s
         .config
@@ -379,7 +384,7 @@ pub(super) fn run(s: &mut AppState, action_id: &str) {
 
     match rune::task::spawn_reply("custom-action", s.wake.clone(), move || {
         let outcome = run_action(&action, &ctx, configured_terminal.as_deref());
-        (display_name, outcome)
+        (display, outcome)
     }) {
         Ok(job) => s.custom_actions.running.push(job),
         Err(error) => s.push_toast(
@@ -460,9 +465,16 @@ pub(crate) fn poll(s: &mut AppState) -> bool {
 }
 
 fn store_for(s: &AppState) -> Option<ActionStore> {
-    s.paths
-        .as_ref()
-        .map(|paths| ActionStore::new(paths.actions_dir()))
+    let dir = s.paths.as_ref()?.actions_dir();
+    #[cfg(test)]
+    if let Some(dirs) = &s.custom_actions.service_menu_dirs {
+        return Some(ActionStore::with_service_menu_dirs(
+            dir,
+            dirs.clone(),
+            cajonera_core::custom_actions::system_locales(),
+        ));
+    }
+    Some(ActionStore::with_system_service_menus(dir))
 }
 
 pub(super) fn reload_async(s: &mut AppState) {
@@ -1090,6 +1102,14 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
             .gap(6.0)
             .center_y()
             .child(txt(title_text.clone(), TYPE_BODY_MEDIUM, look.text).truncate());
+        if action.is_kde_service_menu() {
+            top_line =
+                top_line.child(rune_settings::chip().fill(p.surface_hover.ink()).child(txt(
+                    t("settings.actions.badge_kde"),
+                    TYPE_SMALL,
+                    look.muted,
+                )));
+        }
         if let Some(group) = action.group.as_deref().filter(|g| !g.is_empty()) {
             top_line =
                 top_line.child(rune_settings::chip().fill(p.surface_hover.ink()).child(txt(
@@ -1165,14 +1185,15 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
             .key(format!("actions-settings/toggle/{id}"))
             .on_press(move |s: &mut AppState| toggle_active(s, &toggle_id));
 
-        card = card.child(
-            rune_settings::field()
-                .key(format!("actions-settings/row/{id}"))
-                .py(6.0)
-                .child(active_toggle)
-                .child(meta)
-                .child(up_btn)
-                .child(down_btn)
+        let mut row_field = rune_settings::field()
+            .key(format!("actions-settings/row/{id}"))
+            .py(6.0)
+            .child(active_toggle)
+            .child(meta)
+            .child(up_btn)
+            .child(down_btn);
+        if !action.is_kde_service_menu() {
+            row_field = row_field
                 .child(
                     look.row_action(&t("settings.actions.edit"), &crate::views::icons::RENAME)
                         .key(format!("actions-settings/edit/{id}"))
@@ -1200,8 +1221,9 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
                             s.custom_actions.settings.confirm_delete = Some(delete_id.clone());
                         }
                     }),
-                ),
-        );
+                );
+        }
+        card = card.child(row_field);
     }
 
     card
@@ -1365,6 +1387,7 @@ mod tests {
         let mut s = state_with_dir(dir);
         let paths = cajonera_core::config::Paths::with_roots(dir, dir, dir);
         s.paths = Some(paths.with_data_dir(dir.join("data")));
+        s.custom_actions.service_menu_dirs = Some(Vec::new());
         s
     }
 
@@ -1440,5 +1463,50 @@ mod tests {
             let action = ActionEditorState::from_template(template).to_action();
             assert_eq!(action.validate(), [], "{}", template.id);
         }
+    }
+
+    #[test]
+    fn kde_service_menu_appears_in_context_menu_and_toggles_without_editing_desktop_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("archive.zip");
+        std::fs::write(&file, b"zip").unwrap();
+        let kde_dir = dir.path().join("kio-servicemenus");
+        std::fs::create_dir_all(&kde_dir).unwrap();
+        let desktop_path = kde_dir.join("extract.desktop");
+        let desktop_text = "[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\nMimeType=application/zip;\nX-KDE-Submenu=Archive\nActions=here;\n\n[Desktop Action here]\nName=Extract here\nExec=echo %f\n";
+        std::fs::write(&desktop_path, desktop_text).unwrap();
+
+        let mut s = state_with_paths(dir.path());
+        s.custom_actions.service_menu_dirs = Some(vec![kde_dir]);
+        s.custom_actions.library = store_for(&s).unwrap().load();
+        select(&mut s, file);
+
+        let menu = context_menu_model(&s);
+        let grp_idx = menu
+            .items
+            .iter()
+            .position(|i| i.label == "Archive")
+            .expect("KDE submenu");
+        let submenu = menu.items[grp_idx].submenu.as_ref().expect("submenu");
+        assert_eq!(submenu.items.len(), 1);
+        assert_eq!(submenu.items[0].label, "Extract here");
+        assert_eq!(
+            submenu.items[0].arg.as_deref(),
+            Some("kde:extract.desktop#here")
+        );
+
+        toggle_active(&mut s, "kde:extract.desktop#here");
+        assert!(
+            !s.custom_actions
+                .library
+                .find("kde:extract.desktop#here")
+                .unwrap()
+                .active
+        );
+        assert_eq!(
+            std::fs::read_to_string(&desktop_path).unwrap(),
+            desktop_text
+        );
+        assert!(menu_entries(&s).is_empty());
     }
 }
