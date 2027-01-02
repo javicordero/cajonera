@@ -139,14 +139,24 @@ jobs:
           if [[ "$PRIVATE_REPO" == false ]]; then
             echo "RUNE_UPDATE_FEED=https://github.com/$GITHUB_REPOSITORY/releases/latest/download" >> "$GITHUB_ENV"
           fi
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.operation == 'build'
         name: Free disk space on Linux runner
         run: sudo rm -rf /usr/share/dotnet
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.operation == 'build'
         name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils rpm lld
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils rpm lld
+      - if: runner.os == 'Linux' && matrix.operation == 'test'
+        name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils lld
+      - if: matrix.operation == 'test'
+        name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
       - if: runner.os == 'Linux'
         name: Use lld linker on Linux
         run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
@@ -224,7 +234,7 @@ jobs:
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark tests start
-          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked --workspace
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo nextest run --release --locked --no-fail-fast --workspace
           "$PY" .github/scripts/release_pipeline.py mark tests end
       - name: Build release binary
         if: matrix.operation == 'build'
@@ -263,10 +273,20 @@ jobs:
       - if: matrix.operation == 'build' && runner.os == 'Linux'
         name: Build Linux packages (tarball, .deb, .rpm, AppImage)
         run: |
-          bash packaging/linux/build-tarball.sh --skip-build
-          bash packaging/linux/build-deb.sh --skip-build
-          bash packaging/linux/build-rpm.sh --skip-build
-          bash packaging/linux/build-appimage.sh --skip-build
+          set -euo pipefail
+          mkdir -p packaging/linux/out
+          bash packaging/linux/build-tarball.sh --skip-build &
+          pid_tar=$!
+          bash packaging/linux/build-deb.sh --skip-build &
+          pid_deb=$!
+          bash packaging/linux/build-rpm.sh --skip-build &
+          pid_rpm=$!
+          bash packaging/linux/build-appimage.sh --skip-build &
+          pid_app=$!
+          wait "$pid_tar"
+          wait "$pid_deb"
+          wait "$pid_rpm"
+          wait "$pid_app"
           bash packaging/linux/check-appimage.sh
       - if: matrix.operation == 'build' && runner.os == 'Windows'
         name: Show dependent DLLs (VC++ redistributable check)

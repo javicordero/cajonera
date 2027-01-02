@@ -262,14 +262,14 @@ def build_workspace_graph(meta: dict, repo: Path) -> WorkspaceGraph:
                     all_deps[src].add(dst_info.name)
                     normal_deps[src].add(dst_info.name)
     else:
-        # --no-deps fallback (used by guard): derive member edges from manifest dependencies.
+        # --no-deps path (used by plan and guard): derive member edges from manifest dependencies.
         for pkg in meta.get("packages", []):
             src_info = by_id.get(str(pkg["id"]))
             if src_info is None or not src_info.is_workspace_member:
                 continue
             src = src_info.name
             for dep in pkg.get("dependencies", []):
-                dep_name = str(dep.get("name", ""))
+                dep_name = str(dep.get("package") or dep.get("name") or "")
                 if dep_name in members:
                     all_deps[src].add(dep_name)
                     if dep.get("kind") != "dev":
@@ -463,8 +463,8 @@ def _scan_embedded_doc_refs(repo: Path) -> set[str]:
     return refs
 
 
-def _scan_build_rs_packaging_refs(repo: Path, graph: WorkspaceGraph) -> dict[str, set[str]]:
-    """Map normalized packaging paths (or relative paths) referenced by build.rs to package names."""
+def _scan_build_rs_refs(repo: Path, graph: WorkspaceGraph) -> dict[str, set[str]]:
+    """Map normalized repo-relative paths (files or directories) referenced by build.rs to package names."""
     mapping: dict[str, set[str]] = {}
     for info in graph.members.values():
         member_dir = repo / info.manifest_dir if info.manifest_dir else repo
@@ -479,11 +479,20 @@ def _scan_build_rs_packaging_refs(repo: Path, graph: WorkspaceGraph) -> dict[str
             raw = normalize_posix(match.group(1))
             if not raw:
                 continue
-            resolved = os.path.normpath(os.path.join(info.manifest_dir, raw)).replace("\\", "/")
-            if resolved.startswith("../"):
+            resolved = normalize_posix(os.path.normpath(os.path.join(info.manifest_dir, raw)))
+            if not resolved or resolved == "." or resolved.startswith("../"):
                 continue
             mapping.setdefault(resolved, set()).add(info.name)
     return mapping
+
+
+def _match_build_rs_owners(path: str, build_rs_refs: dict[str, set[str]]) -> set[str]:
+    """Return all workspace member names whose build.rs watches `path` (exact file or parent dir)."""
+    owners: set[str] = set()
+    for ref, pkgs in build_rs_refs.items():
+        if path == ref or path.startswith(ref + "/"):
+            owners.update(pkgs)
+    return owners
 
 
 def _is_pure_doc(path: str, embedded_refs: set[str]) -> bool:
@@ -498,6 +507,8 @@ def _is_pure_doc(path: str, embedded_refs: set[str]) -> bool:
 
 
 def _is_unambiguous_packaging(path: str) -> bool:
+    if path in ("flake.nix", "flake.lock") or path.startswith("nix/"):
+        return True
     if not path.startswith("packaging/"):
         return False
     if path.startswith("packaging/windows/"):
@@ -568,12 +579,13 @@ def classify_changes(
                 changed_files=tuple(changed_files),
             )
 
-        # 3. Packaging files (check build.rs references first!).
-        if path.startswith("packaging/"):
+        # 3. Packaging & Nix files (check build.rs references first!).
+        if path.startswith("packaging/") or path in ("flake.nix", "flake.lock") or path.startswith("nix/"):
             if build_rs_refs is None:
-                build_rs_refs = _scan_build_rs_packaging_refs(repo, graph)
-            if path in build_rs_refs:
-                touched_packages.update(build_rs_refs[path])
+                build_rs_refs = _scan_build_rs_refs(repo, graph)
+            ref_owners = _match_build_rs_owners(path, build_rs_refs)
+            if ref_owners:
+                touched_packages.update(ref_owners)
                 continue
             if _is_unambiguous_packaging(path):
                 has_packaging = True
@@ -594,9 +606,18 @@ def classify_changes(
                 changed_files=tuple(changed_files),
             )
 
-        # 5. Map to owning workspace member.
+        # 5. Map to owning workspace member (or build.rs-watched root resource such as locales/).
         owner = _owner_member(path, graph)
         if owner is None:
+            if build_rs_refs is None:
+                build_rs_refs = _scan_build_rs_refs(repo, graph)
+            ref_owners = _match_build_rs_owners(path, build_rs_refs)
+            if ref_owners:
+                touched_packages.update(ref_owners)
+                continue
+            if path.startswith("assets/") and "cajonera" in graph.members:
+                touched_packages.add("cajonera")
+                continue
             return Plan(
                 mode="full",
                 packages=(),
@@ -672,9 +693,10 @@ def compute_plan(repo: Path, base: str, head: str) -> Plan:
            or path in SHARED_OR_CI_FILES or PurePosixPath(path).name == "Cargo.toml"
            for path in changed):
         return Plan(mode="full", packages=(), reason="shared inputs changed", changed_files=tuple(changed))
-    docs_only = bool(changed) and all(_is_pure_doc(path, set()) for path in changed)
+    # Workspace member edges are present in --no-deps metadata, avoiding network
+    # index downloads and git dependency clones (e.g. Rune) during CI planning.
     try:
-        meta = load_cargo_metadata(repo, no_deps=docs_only)
+        meta = load_cargo_metadata(repo, no_deps=True)
         graph = build_workspace_graph(meta, repo)
     except ValueError as exc:
         return Plan(
@@ -885,10 +907,21 @@ def run_guard(repo: Path) -> int:
 # --- Test runner ---
 
 
-def cargo_test_command(repo: Path, plan: Plan) -> list[str] | None:
+def cargo_test_command(
+    repo: Path,
+    plan: Plan,
+    *,
+    runner: str = "cargo",
+) -> list[str] | None:
     if plan.mode in ("docs", "packaging"):
         return None
-    cmd = [*resolve_cargo_cmd(repo), "test", "--locked"]
+    use_nextest = runner == "nextest" or (
+        runner == "auto" and shutil.which("cargo-nextest") is not None
+    )
+    if use_nextest:
+        cmd = [*resolve_cargo_cmd(repo), "nextest", "run", "--locked", "--no-fail-fast"]
+    else:
+        cmd = [*resolve_cargo_cmd(repo), "test", "--locked"]
     if plan.mode == "selected" and plan.packages:
         for pkg in plan.packages:
             cmd.extend(["-p", pkg])
@@ -897,9 +930,15 @@ def cargo_test_command(repo: Path, plan: Plan) -> list[str] | None:
     return cmd
 
 
-def run_test_for_plan(repo: Path, plan: Plan, *, dry_run: bool = False) -> int:
+def run_test_for_plan(
+    repo: Path,
+    plan: Plan,
+    *,
+    dry_run: bool = False,
+    runner: str = "cargo",
+) -> int:
     print_plan_summary(plan)
-    cmd = cargo_test_command(repo, plan)
+    cmd = cargo_test_command(repo, plan, runner=runner)
     if cmd is None:
         print(f"Skipping cargo test (mode={plan.mode})")
         return 0
@@ -1077,6 +1116,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--base", required=True)
     p_test.add_argument("--head", required=True)
     p_test.add_argument("--dry-run", action="store_true")
+    p_test.add_argument(
+        "--runner",
+        choices=("cargo", "nextest", "auto"),
+        default="cargo",
+        help="Test runner to invoke (default: cargo).",
+    )
 
     p_push = sub.add_parser("pre-push", help="Validate refs from git pre-push stdin.")
     p_push.add_argument("--dry-run", action="store_true")
@@ -1097,7 +1142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_guard(repo)
     if args.cmd == "test":
         plan = compute_plan(repo, args.base, args.head)
-        return run_test_for_plan(repo, plan, dry_run=args.dry_run)
+        return run_test_for_plan(repo, plan, dry_run=args.dry_run, runner=args.runner)
     if args.cmd == "pre-push":
         return run_pre_push(repo, sys.stdin.read(), dry_run=args.dry_run)
 

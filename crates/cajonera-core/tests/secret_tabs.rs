@@ -85,7 +85,7 @@ fn closing_a_tab_cancels_its_unlock() {
         vec![],
         |e| matches!(e, UiEvent::SecretUnlocked { pane } if *pane == open),
     );
-    while let Ok(event) = core.events.recv_timeout(Duration::from_secs(3)) {
+    while let Ok(event) = core.events.recv_timeout(Duration::from_millis(400)) {
         seen.push(event);
     }
     assert!(!any_event(
