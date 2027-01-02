@@ -878,6 +878,39 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
                 .child(txt(t(mode.label_key()), TYPE_MICRO, p.text_muted.ink()).truncate()),
         );
     picker = picker.child(super::sizing::picker(s, mode));
+    if mode == ViewMode::Photos {
+        let sorted_by_date = s
+            .files_pane()
+            .is_some_and(|files| files.sort().by == cajonera_core::SortBy::Modified);
+        let ink = if sorted_by_date {
+            p.accent
+        } else {
+            p.text_secondary
+        };
+        let label = t("photos.sort_by_date");
+        picker = picker
+            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()))
+            .child(
+                choice(sorted_by_date)
+                    .key("toolbar/photos-sort-date")
+                    .w_full()
+                    .px(8.0)
+                    .gap(10.0)
+                    .label(label.clone())
+                    .child(super::glyph(&icons::CLOCK, 14.0, ink.ink()))
+                    .child(txt(label, theme::TYPE_SMALL_MEDIUM, ink.ink()).truncate())
+                    .on_press(move |s: &mut AppState| {
+                        use crate::views::files::FilesHost as _;
+                        s.view_hover = ViewHover::default();
+                        s.set_view_mode(ViewMode::Photos);
+                        if sorted_by_date {
+                            s.sort_requested(cajonera_core::SortBy::Name, false);
+                        } else {
+                            s.sort_requested(cajonera_core::SortBy::Modified, true);
+                        }
+                    }),
+            );
+    }
     if crate::folder_views::available(s) {
         use crate::folder_views::{self, FolderViewCmd};
         let current = s.workspace.active_pane().map(|pane| pane.view);

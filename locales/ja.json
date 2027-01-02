@@ -653,6 +653,7 @@
   "sizes.sidebar": "サイドバー",
   "sizes.toolbar": "ツールバー",
   "sizes.status": "ステータスバー",
+  "sizes.menu": "コンテキストメニュー",
   "sizes.sections": "セクションの間隔",
   "sizes.gap": "間隔",
   "sizes.photo": "写真のサイズ",

@@ -36,8 +36,8 @@ pub mod metrics {
     pub const SIDEBAR_PEEK: f32 = 280.0;
     /// Sidebar inner padding.
     pub const SIDEBAR_PADDING: f32 = 8.0;
-    /// Menu height stays independent of sidebar density.
-    pub const MENU_ROW: f32 = 28.0;
+    /// Default menu row height (configurable via `sizing::Menu`).
+    pub const MENU_ROW: f32 = 26.0;
     /// Sidebar row height (default density).
     pub const SIDEBAR_ROW: f32 = 32.0;
     /// Sidebar row height (compact density).

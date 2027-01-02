@@ -653,6 +653,7 @@
   "sizes.sidebar": "사이드바",
   "sizes.toolbar": "도구 모음",
   "sizes.status": "상태 표시줄",
+  "sizes.menu": "컨텍스트 메뉴",
   "sizes.sections": "섹션 간격",
   "sizes.gap": "간격",
   "sizes.photo": "사진 크기",

@@ -18,7 +18,8 @@ use rune::{Color, LiveRegion, Span};
 use super::actions::submenu_path;
 use super::keys::run_menu_cmd_on;
 use super::overlays::{
-    MENU_GAP, MENU_ITEM_PAD, MENU_ITEM_PAD_END, MENU_PAD, MENU_SEPARATOR_H, menu_row, menu_size,
+    MENU_GAP, MENU_ITEM_PAD, MENU_ITEM_PAD_END, MENU_PAD, MENU_SEPARATOR_H, menu_row,
+    menu_row_height, menu_size,
 };
 use super::*;
 use rune_kit::ScrollBar as _;
@@ -606,7 +607,7 @@ pub(super) fn surface(
         list = list.child(
             row()
                 .key("menu/empty")
-                .h(metrics::MENU_ROW)
+                .h(menu_row_height())
                 .px(MENU_ITEM_PAD)
                 .center_y()
                 .role("status")

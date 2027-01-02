@@ -19,14 +19,16 @@ use rune::{
 };
 
 use super::super::Ink as _;
-use super::super::metrics;
+use super::super::sizing;
 use super::super::toolbar::{
     OverflowItem, overflow_menu_items, overflow_menu_size, overflow_menu_surface,
     run_overflow_action,
 };
 use super::close_overflow;
 use super::menu_search::{self, Action, MenuSearch};
-use super::overlays::{MENU_PAD, menu_item, menu_size, menu_surface, submenu_surface};
+use super::overlays::{
+    MENU_PAD, menu_item, menu_row_height, menu_size, menu_surface, submenu_surface,
+};
 use super::submenu::{self, selectable};
 use super::{MenuItemView, MenuView};
 use crate::state::AppState;
@@ -190,6 +192,7 @@ enum PopupKind {
 struct MenuPopup {
     kind: PopupKind,
     appearance: theme::Appearance,
+    sizes: sizing::Values,
     /// The surface cannot show what is behind it.
     opaque: bool,
     /// None only in tests, which have no popup to act on.
@@ -207,7 +210,7 @@ impl MenuPopup {
 }
 
 fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
-    match &s.kind {
+    sizing::with_values(s.sizes, || match &s.kind {
         PopupKind::Context { menu, open } => {
             popup_tree(menu, *open, s.appearance, s.sender.as_ref())
         }
@@ -224,7 +227,7 @@ fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
             }
         }
         PopupKind::Overflow(items) => overflow_popup_tree(items, s.appearance, s.sender.as_ref()),
-    }
+    })
 }
 
 fn popup_tree(
@@ -444,7 +447,7 @@ fn submenu_placement(menu: &MenuView, index: usize, size: (f32, f32)) -> PopupPl
     let (width, height) = menu_size(menu);
     // The first entries line up, and the surfaces overlap a little: no gap to cross.
     let top = submenu::entry_top(menu, index) - MENU_PAD;
-    let rect = PopupAnchorRect::new(2.0, top, width - 4.0, metrics::MENU_ROW + MENU_PAD * 2.0);
+    let rect = PopupAnchorRect::new(2.0, top, width - 4.0, menu_row_height() + MENU_PAD * 2.0);
     PopupPlacement::new(rect, size)
         .anchor(PopupAnchorEdge::TopRight)
         .gravity(PopupGravity::BottomRight)
@@ -790,14 +793,18 @@ fn sync_submenu(state: &mut AppState) -> bool {
     let Some((open, submenu)) = wanted else {
         return changed;
     };
-    let size = submenu::size(submenu);
+    let sizes = sizing::snapshot(&state.sizing);
+    let (size, placement) = sizing::with_values(sizes, || {
+        let size = submenu::size(submenu);
+        (size, submenu_placement(menu, open.parent, size))
+    });
     // Opened by the pointer, the keys stay in the menu.
     let grab = if open.keyboard {
         PopupGrabPolicy::PreferGrab
     } else {
         PopupGrabPolicy::None
     };
-    let spec = PopupSpec::nested(id, submenu_placement(menu, open.parent, size))
+    let spec = PopupSpec::nested(id, placement)
         .grab(grab)
         // A press on the menu is for the menu, which closes its submenu with it.
         .dismiss_on_outside_click(false);
@@ -809,6 +816,7 @@ fn sync_submenu(state: &mut AppState) -> bool {
                 keyboard: open.keyboard,
             },
             appearance,
+            sizes,
             opaque: false,
             sender: Some(sender),
         },
@@ -962,7 +970,9 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
                     from_popup: Outbox::default(),
                     stamp: search.stamp(),
                 };
-                let place = placement(point, menu_search::frame_size(&menu, &search), window_size);
+                let place = sizing::with_sizes(&state.sizing, || {
+                    placement(point, menu_search::frame_size(&menu, &search), window_size)
+                });
                 let kind = PopupKind::Search {
                     menu,
                     search: Box::new(search),
@@ -1004,11 +1014,13 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
 
     host.set_system_dark(state.system_dark.get());
     let spec = PopupSpec::new(placement).grab(PopupGrabPolicy::PreferGrab);
+    let sizes = sizing::snapshot(&state.sizing);
     let outcome = host.open_stateful(
         &spec,
         |sender| MenuPopup {
             kind,
             appearance,
+            sizes,
             opaque: false,
             sender: Some(sender),
         },
@@ -1059,6 +1071,7 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::metrics;
 
     thread_local! {
         /// What the popups of a test emitted.
@@ -1069,6 +1082,7 @@ mod tests {
         let popup = MenuPopup {
             kind,
             appearance: theme::Appearance::Light,
+            sizes: sizing::Values::default(),
             opaque: false,
             sender: None,
         };
@@ -1300,6 +1314,7 @@ mod tests {
                 changed: changed.clone(),
             },
             appearance: theme::Appearance::Light,
+            sizes: sizing::Values::default(),
             opaque: false,
             sender: None,
         };
