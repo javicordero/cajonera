@@ -86,8 +86,10 @@ jobs:
     name: Linux tests and checks
     if: ${{ !cancelled() }}
     needs: plan
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - name: Require a valid CI plan
         env:
@@ -128,7 +130,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils mold
 
       - name: Install pinned Rust toolchain
         if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
@@ -136,10 +138,14 @@ jobs:
           rustup toolchain install
           rustup component add rustfmt clippy
 
+      - name: Install cargo-nextest
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
+        uses: taiki-e/install-action@nextest
+
       - uses: Swatinem/rust-cache@v2
         if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
         with:
-          key: ubuntu-22.04
+          key: ubuntu-24.04-mold
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
@@ -148,7 +154,20 @@ jobs:
 
       - name: Clippy
         if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          PACKAGES: ${{ needs.plan.outputs.packages }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == "selected" && -n "$PACKAGES" ]]; then
+            args=()
+            for pkg in $PACKAGES; do
+              args+=(-p "$pkg")
+            done
+            cargo clippy --locked "${args[@]}" --all-targets -- -D warnings
+          else
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+          fi
 
       - name: Run tests (full on schedule/dispatch, selected/transitive otherwise)
         if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
@@ -159,9 +178,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            cargo test --locked --workspace
+            cargo nextest run --locked --no-fail-fast --workspace
+            cargo test --locked --workspace --doc
           else
-            python3 .github/scripts/ci_select.py test --base "$BASE_SHA" --head "$HEAD_SHA"
+            python3 .github/scripts/ci_select.py test --runner nextest --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
 
       - name: Write job summary
