@@ -703,8 +703,9 @@ pub trait FilesHost: 'static {
     fn name_clicks(&self) -> bool {
         false
     }
-    /// A row was single-clicked, after the selection moved to it.
-    fn clicked(&mut self, _path: &Path, _tx: &mut Tx) {}
+    /// A row was single-clicked, after the selection moved to it. `can_rename` is true when
+    /// the click landed on the entry's name (or tile) while it was already the sole selection.
+    fn clicked(&mut self, _path: &Path, _can_rename: bool, _tx: &mut Tx) {}
     /// Both halves of the pane at once, for keyboard and click handling.
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]);
     /// A column header was pressed; the view already updated its sort state.
@@ -2091,16 +2092,17 @@ fn attach_drag<S: FilesHost>(
 }
 
 /// A click on the row of `path`: moves the selection, then tells the host.
-pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, on_name: bool, tx: &mut Tx) {
     if columns::press_twice(s, s.pane_id(), tx) {
         return;
     }
     let mods = tx.mods();
     let (files, entries) = s.split_mut();
+    let was_only_selected = files.selection.is_sole_selection(path);
     if entries.iter().any(|entry| entry.path() == path) {
         files.selection.click(path, mods, entries);
     }
-    s.clicked(path, tx);
+    s.clicked(path, on_name && was_only_selected, tx);
 }
 
 /// The ends of a List or Details row that count as empty space while a double click there
@@ -2142,7 +2144,7 @@ fn press_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     if on_empty_row_end(s.background_double_click(), s.files().mode, tx) {
         press_row_space(s, tx);
     } else {
-        press_entry(s, path, tx);
+        press_entry(s, path, false, tx);
     }
 }
 
@@ -2303,7 +2305,7 @@ fn entry_presses<S: FilesHost>(el: El, path: &Path, is_dir: bool) -> El {
     let open_path = path.to_path_buf();
     let menu_path = path.to_path_buf();
     let mut el = el
-        .on_press(move |s: &mut S, tx: &mut Tx| press_entry(s, &press_path, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| press_entry(s, &press_path, true, tx))
         .on_double_press(move |s: &mut S, tx: &mut Tx| {
             if !s.single_click() {
                 s.open_path(&open_path, tx);

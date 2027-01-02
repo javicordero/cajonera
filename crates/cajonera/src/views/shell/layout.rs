@@ -1436,6 +1436,7 @@ fn press_inactive_row(
 /// A click on the part of such a row that counts as empty space.
 fn press_inactive_space(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx) {
     activate_in_place(s, pane, tx);
+    s.entry_click = None;
     if tx.mods() == rune::Mods::NONE
         && let Some(files) = s.files.get_mut(&pane)
     {
@@ -1462,10 +1463,14 @@ fn press_inactive_entry(
     if tx.mods() == rune::Mods::NONE {
         if s.single_click() {
             s.inactive_click = None;
+            s.entry_click = None;
             files::FilesHost::open_path(s, path, tx);
         } else {
             s.inactive_click = Some((pane, path.to_path_buf(), std::time::Instant::now()));
+            s.note_entry_click(pane, path, tx.mods());
         }
+    } else {
+        s.entry_click = None;
     }
 }
 

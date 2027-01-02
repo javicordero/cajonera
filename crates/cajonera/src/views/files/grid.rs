@@ -1521,10 +1521,11 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .on_press(move |s: &mut S, tx: &mut Tx| {
             let mods = tx.mods();
             let (files, entries) = s.split_mut();
+            let was_only_selected = files.selection.is_sole_selection(&press_path);
             if entries.iter().any(|e| e.path() == press_path) {
                 files.selection.click(&press_path, mods, entries);
             }
-            s.clicked(&press_path, tx);
+            s.clicked(&press_path, was_only_selected, tx);
         })
         .on_double_press(move |s: &mut S, tx: &mut Tx| {
             if !s.single_click() {

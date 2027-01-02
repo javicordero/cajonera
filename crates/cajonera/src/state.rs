@@ -609,6 +609,11 @@ pub struct AppState {
     /// Row clicked in a pane that then took the keyboard: a second click on it
     /// completes the double click the view swap would otherwise split.
     pub inactive_click: Option<(PaneId, PathBuf, std::time::Instant)>,
+    /// Last plain click on a file-view entry, used to start rename on a slow second click.
+    pub entry_click: Option<(PaneId, PathBuf, Instant)>,
+    /// Path whose rename editor was opened by a slow second click, so a late double click
+    /// can still open the entry instead of leaving the editor up.
+    pub click_rename: Option<PathBuf>,
     /// Last primary press on empty background space inside a file pane, used to
     /// detect the configured background double-click action.
     pub bg_click: Option<(PaneId, (f32, f32), std::time::Instant)>,
@@ -3168,6 +3173,63 @@ impl AppState {
         })
     }
 
+    /// Records a plain click on `path` in `pane` so a later slow click can start rename.
+    pub fn note_entry_click(&mut self, pane: PaneId, path: &Path, mods: rune::Mods) {
+        if mods == rune::Mods::NONE {
+            self.entry_click = Some((pane, path.to_path_buf(), Instant::now()));
+        } else {
+            self.entry_click = None;
+        }
+    }
+
+    /// Slow second click on the already selected name starts rename (design §7.4).
+    /// Returns `true` when rename opened.
+    fn rename_from_slow_click(&mut self, pane: PaneId, path: &Path, tx: &mut Tx) -> bool {
+        const RENAME_CLICK: Duration = Duration::from_millis(500);
+        if tx.mods() != rune::Mods::NONE || self.single_click() {
+            return false;
+        }
+        let Some((last_pane, last, at)) = self.entry_click.as_ref() else {
+            return false;
+        };
+        if *last_pane != pane || last.as_path() != path || at.elapsed() <= RENAME_CLICK {
+            return false;
+        }
+        let selection = self.selection_in_order();
+        if selection.len() != 1 || selection[0] != path {
+            return false;
+        }
+        if self.trash.open
+            || self.bookmarks.active
+            || self.is_picker()
+            || self.active_archive().is_some()
+            || self.shell.overlays.name_dialog.is_some()
+        {
+            return false;
+        }
+        crate::views::shell::keys::rename_selection(self, tx);
+        if self.shell.overlays.name_dialog.is_some() {
+            self.click_rename = Some(path.to_path_buf());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// A double click that still arrives after a click-started rename opens the entry.
+    fn dismiss_click_rename(&mut self, path: &Path) {
+        if self.click_rename.as_deref() != Some(path) {
+            return;
+        }
+        if matches!(
+            self.shell.overlays.name_dialog.as_ref().map(|dialog| &dialog.kind),
+            Some(crate::views::shell::NameKind::Rename(target)) if target == path
+        ) {
+            self.shell.overlays.name_dialog = None;
+        }
+        self.click_rename = None;
+    }
+
     /// Configured action for double-clicking empty background space inside a file pane.
     pub fn background_double_click_action(&self) -> cajonera_core::config::BackgroundDoubleClick {
         self.config
@@ -3182,6 +3244,7 @@ impl AppState {
     pub fn handle_background_press(&mut self, pane: PaneId, tx: &mut Tx) -> bool {
         const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
         const DOUBLE_CLICK_SLOP: f32 = 4.0;
+        self.entry_click = None;
 
         let action = self.background_double_click_action();
         if action == cajonera_core::config::BackgroundDoubleClick::None
@@ -4700,21 +4763,35 @@ impl FilesHost for AppState {
         AppState::name_clicks(self)
     }
 
-    fn clicked(&mut self, path: &Path, tx: &mut Tx) {
-        if self.single_click() && tx.mods() == rune::Mods::NONE {
-            self.inactive_click = None;
-            FilesHost::open_path(self, path, tx);
-            return;
-        }
-        let Some((pane, clicked, at)) = self.inactive_click.take() else {
+    fn clicked(&mut self, path: &Path, can_rename: bool, tx: &mut Tx) {
+        let Some(pane) = self.active_pane_id() else {
+            self.entry_click = None;
             return;
         };
-        if Some(pane) == self.active_pane_id()
-            && clicked == path
-            && at.elapsed() <= std::time::Duration::from_millis(500)
-        {
+        if self.single_click() && tx.mods() == rune::Mods::NONE {
+            self.inactive_click = None;
+            self.entry_click = None;
             FilesHost::open_path(self, path, tx);
+            return;
         }
+        let opened = self
+            .inactive_click
+            .take()
+            .is_some_and(|(clicked_pane, clicked, at)| {
+                clicked_pane == pane
+                    && clicked == path
+                    && at.elapsed() <= Duration::from_millis(500)
+            });
+        if opened {
+            self.entry_click = None;
+            FilesHost::open_path(self, path, tx);
+            return;
+        }
+        if can_rename && self.rename_from_slow_click(pane, path, tx) {
+            self.entry_click = None;
+            return;
+        }
+        self.note_entry_click(pane, path, tx.mods());
     }
 
     fn reveal_entry(
@@ -4868,6 +4945,7 @@ impl FilesHost for AppState {
     }
 
     fn open_path(&mut self, path: &Path, _tx: &mut Tx) {
+        self.dismiss_click_rename(path);
         let Some(pane) = self.active_pane_id() else {
             return;
         };
