@@ -45,21 +45,21 @@ enum FolderFlapState {
     DropTarget,
 }
 
-/// Icon size in logical points, clamped to the 16-128 range the icon grid supports.
+/// Icon size in logical points, clamped to the 16-256 range the icon grid supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IconSize(u16);
 
 impl IconSize {
     /// Smallest icon.
-    pub const MIN: u16 = 16;
+    pub const MIN: u16 = cajonera_core::config::ICON_SIZE_MIN;
     /// Largest icon.
-    pub const MAX: u16 = 128;
+    pub const MAX: u16 = cajonera_core::config::ICON_SIZE_MAX;
     /// What one press of the zoom keys or one notch of the wheel changes.
     pub const STEP: u16 = 8;
     /// Default icon size (design §3.4).
     pub const DEFAULT: u16 = 64;
 
-    /// Clamps `px` into 16..=128.
+    /// Clamps `px` into 16..=256.
     pub fn new(px: u16) -> Self {
         Self(px.clamp(Self::MIN, Self::MAX))
     }
@@ -509,7 +509,7 @@ struct SectionCache {
 /// State the grid view keeps across frames.
 #[derive(Clone, Debug)]
 pub struct GridState {
-    /// Icon size (16-128).
+    /// Icon size (16-256).
     pub icon_size: IconSize,
     hovered_audio: Option<PathBuf>,
     /// Rubber-band state.
@@ -592,7 +592,7 @@ impl GridState {
         self.group_by_kind && self.active_kind.is_none()
     }
 
-    /// Sets the icon size, clamped to 16..=128.
+    /// Sets the icon size, clamped to 16..=256.
     pub fn set_icon_size(&mut self, px: u16) {
         self.icon_size = IconSize::new(px);
     }
@@ -1769,9 +1769,11 @@ mod tests {
     fn icon_size_clamps_to_the_supported_range() {
         assert_eq!(IconSize::new(10).px(), 16.0);
         assert_eq!(IconSize::new(64).px(), 64.0);
-        assert_eq!(IconSize::new(500).px(), 128.0);
+        assert_eq!(IconSize::new(500).px(), 256.0);
         assert_eq!(IconSize::new(64).cell(), 108.0);
         assert_eq!(IconSize::new(128).label_width(), 156.0);
+        assert_eq!(IconSize::new(256).cell(), 300.0);
+        assert_eq!(IconSize::new(256).label_width(), 288.0);
     }
 
     #[test]
@@ -2033,6 +2035,9 @@ mod tests {
         grid.set_icon_size(128);
         assert_eq!(grid.icon_size.px(), 128.0);
         assert_eq!(grid.cols(Density::Default), 2);
+        grid.set_icon_size(256);
+        assert_eq!(grid.icon_size.px(), 256.0);
+        assert_eq!(grid.cols(Density::Default), 1);
     }
 
     fn typed_file(i: u32, name: &str, mime: Option<&str>) -> FileEntry {

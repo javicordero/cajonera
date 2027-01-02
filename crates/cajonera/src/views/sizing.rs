@@ -63,7 +63,12 @@ impl Size {
             Tabs => ("tabs", 32, 36, 64),
             TabGap => ("tab_gap", 0, 2, 20),
             Status => ("status", 20, 30, 64),
-            Zoom => ("zoom", 16, 48, 128),
+            Zoom => (
+                "zoom",
+                cajonera_core::config::ICON_SIZE_MIN,
+                48,
+                cajonera_core::config::ICON_SIZE_MAX,
+            ),
             General => ("general", 0, 50, 100),
         }
     }
@@ -448,7 +453,7 @@ fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
         List => &[22, 26, 30],
         Grid => &[0, 6, 20],
         Photos => &[4, 8, 14],
-        Zoom => &[48, 64, 80, 96, 128],
+        Zoom => &[48, 64, 80, 96, 128, 192],
         Side => &[22, 32],
         General => &[50],
         _ => &[],

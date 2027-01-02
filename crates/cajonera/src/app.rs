@@ -275,8 +275,8 @@ mod tests {
             assert_eq!(turn(-2.0, ctrl), 56.0);
             assert_eq!(turn(0.5, ctrl), 56.0, "half a notch waits for the rest");
             assert_eq!(turn(0.5, ctrl), 64.0);
-            assert_eq!(turn(50.0, ctrl), 128.0);
-            assert_eq!(turn(-1.0, ctrl), 120.0, "no hidden steps past the end");
+            assert_eq!(turn(50.0, ctrl), 256.0);
+            assert_eq!(turn(-1.0, ctrl), 248.0, "no hidden steps past the end");
 
             let mut state = rt.state;
             state.files_pane_mut().set_mode(ViewMode::List);
@@ -291,7 +291,7 @@ mod tests {
                     .mods(ctrl),
             );
             let _ = rt.frame(1.0 / 60.0);
-            assert_eq!(rt.state.icon_size, 120, "only the Icons view zooms");
+            assert_eq!(rt.state.icon_size, 248, "only the Icons view zooms");
         });
     }
 

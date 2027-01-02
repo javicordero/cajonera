@@ -628,6 +628,10 @@ mod tests {
             tag(&entry("a.sqlite", None), 128.0).as_deref(),
             Some("SQLITE")
         );
+        assert_eq!(
+            tag(&entry("a.sqlite", None), 256.0).as_deref(),
+            Some("SQLITE")
+        );
         for name in ["README", ".gitignore", "informe.2024", "a.crdownload"] {
             assert_eq!(tag(&entry(name, None), 128.0), None, "{name}");
         }
