@@ -12,7 +12,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 
 ## Desktop layout refinements
 
-- Hovering a view button opens its spacing slider. Icons and Photos also have a 16–128 px size slider, which the zoom keys and `Ctrl+wheel` move too. Changing a value activates that view. List and Columns share row height.
+- Hovering a view button opens its spacing slider. Icons and Photos also have a 16–256 px size slider, which the zoom keys and `Ctrl+wheel` move too. Changing a value activates that view. List and Columns share row height.
 - Hovering the toolbar Layouts button opens the layouts popover to pick any split, preset or saved layout; selecting Split right, Split down or a preset both applies it and marks it as the button's persisted default action (updating the button icon). Clicking the button directly applies that marked default. Split panes show a dedicated close button (`×`) at the trailing edge of each pane's toolbar instead of inside the layouts popover.
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - Single-panel windows integrate their tab strip into the titlebar; split layouts show a slim window titlebar and give each panel its own independent tab strip. Dragging a tab shows a preview with a move/copy hint, a 2px accent line in tab strips, and floating dock guides with a 50% accent shade over panel edges and outer workspace edges (plus a center target on other panels to move or Ctrl-copy the tab there). Keep tabs in place until release.
@@ -303,7 +303,7 @@ One centered column that scrolls under the pane's toolbar: the search field, the
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), New tabs open (Home / Current folder / Another folder), Recent files on Home (Clear), Terminal command (Auto-detect or an explicit command), default file manager (its state with a button next to it, and a confirmation), and on Linux a switch for “Show in folder” from other programs. The buttons inside the sections are Soft: the only Primary is the one that closes the window.
-- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Spacing and sizes (grid icons 16–128, default 48), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
+- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Spacing and sizes (grid icons 16–256, default 48), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Folders with a saved view** (Files & Search): how many there are and Clear All, which asks for a second press on the same button.
@@ -393,7 +393,7 @@ View modes: **List**, **Details** (default), **Icons**, **Columns**.
 |---|---:|---:|---:|
 | Row height (compact / default / cozy) | 22 / 26 / 30 | 24 / 28 / 32 | cell-based (below) |
 | Horizontal padding | 10 | 10 per cell | 12 container |
-| Icon size | 20 | 20 | 16–128 (default 48) |
+| Icon size | 20 | 20 | 16–256 (default 48) |
 | Gap icon-text | 8 | 8 | 2 vertical |
 | Text | 13/18 name, 12/16 meta right | 13/18 name; 12/16 other cells | 12/16 centered, 2 lines max |
 | Header | none | 30px sticky | none |
@@ -1085,7 +1085,7 @@ Strategy: **theme first, bundled fallback, always normalized**.
 Thumbnails replace the icon for pictures and videos at any size, and for documents from 48 px up. Document thumbnails keep their own aspect ratio, with a 1 px `border.strong` hairline at 50% so white pages stand out on a light background. Video frames get the same hairline and a centered play mark (28% of the icon size) from 48 px up, except from 64 to 95 px, where it would collide with the tag. PDF, Illustrator, Photoshop, audio, font and video thumbnails show the extension in a dark tag at the bottom right from 64 px up; book covers and photos have no tag. Program icons are drawn as they are; shortcuts add a white arrow mark at the bottom right (30% of the icon size, from 32 px).
 
 Rules:
-- Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (16–128) with the same optical fit.
+- Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (16–256) with the same optical fit.
 - Never recolor theme icons. They adapt through the theme's own dark/light variants.
 - Overlay badges (10px, bottom-right, 2px `surface` cutout): symlink arrow, lock (no permission), danger dot (broken link), and a hidden-file dot when hidden files are shown.
 - Unknown types always get the blank sheet with a gray corner, never a broken-image placeholder.
@@ -1121,7 +1121,7 @@ Devices use `text.secondary`; the mounted volume's label uses `text.primary`; un
 | Tabs | 14 |
 | Status bar | 12 (indicator glyphs) |
 | File rows | 20 |
-| Grid | 16–128 (setting) |
+| Grid | 16–256 (setting) |
 | Preview header | 16 |
 | Dialogs | 32 (header), 16 (inline) |
 | Empty states | 48 |
