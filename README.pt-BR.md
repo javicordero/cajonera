@@ -10,11 +10,11 @@
 <p align="center">Gerenciador de arquivos nativo para Linux, Windows e macOS · Pré-alfa · Projeto nº 004 de <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.14.0"><img alt="Linux · 0.14.0" src="https://img.shields.io/badge/Linux-0.14.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.14.0"><img alt="Windows x64 · 0.14.0" src="https://img.shields.io/badge/Windows_x64-0.14.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.14.0"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.15.0"><img alt="Linux · 0.15.0" src="https://img.shields.io/badge/Linux-0.15.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.15.0"><img alt="Windows x64 · 0.15.0" src="https://img.shields.io/badge/Windows_x64-0.15.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.15.0"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.14.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.15.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 <p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4"><b>▶ Assistir ao vídeo com som</b></a> · 2:06 · 1080p60 · 30 MB</p>
 
-**Status:** a v0.14.0 é uma pré-alfa. Conecte-se a servidores SFTP no Linux e no Windows, abra e extraia arquivos protegidos por senha e mova arquivos recortados entre janelas. [Abra uma issue](https://github.com/javicordero/cajonera/issues/new) ou fale comigo no [X](https://x.com/javicordero_dev).
+**Status:** a v0.15.0 é uma pré-alfa. Monte remotos do rclone na nova seção Nuvem da barra lateral, proteja arquivos em Pastas Secretas com CipherNest, use menus de serviço KDE/KIO no Linux e ordene ou personalize pastas de mais maneiras. [Abra uma issue](https://github.com/javicordero/cajonera/issues/new) ou fale comigo no [X](https://x.com/javicordero_dev).
 
 ## Recursos
 
@@ -170,24 +170,24 @@ Os gráficos são uma seleção dos testes. [Método e detalhes](docs/performanc
 
 ## Baixar
 
-**Cajonera 0.14.0**
+**Cajonera 0.15.0**
 
 O Linux precisa da glibc 2.35 ou posterior (Ubuntu 22.04 ou mais recente). O instalador do Windows é por usuário e não é assinado, então o SmartScreen pode exibir um aviso. A assinatura gratuita da SignPath Foundation está sendo solicitada: [Code signing policy](docs/code-signing-policy.md) (em inglês).
 
 | Plataforma | Download direto |
 | --- | --- |
-| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [Pacote (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/cajonera_0.14.0-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Pacote (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/cajonera-0.14.0-1.x86_64.rpm) |
-| Linux x86_64 | [Instalação por usuário (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-x86_64.AppImage) |
-| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-macos-arm64.zip) |
-| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.14.0/Cajonera-0.14.0-macos-x86_64.zip) |
+| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [Pacote (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/cajonera_0.15.0-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Pacote (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/cajonera-0.15.0-1.x86_64.rpm) |
+| Linux x86_64 | [Instalação por usuário (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-x86_64.AppImage) |
+| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-macos-arm64.zip) |
+| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.15.0/Cajonera-0.15.0-macos-x86_64.zip) |
 
 As versões ZIP portáteis do Windows são extraídas em uma pasta com permissão de escrita. Mantenha `portable.txt` ao lado do executável para salvar configurações, estado e cache em `data/`; ao removê-lo, volta a usar `%APPDATA%` e `%LOCALAPPDATA%` sem migrar dados. Para atualizar, baixe um novo ZIP e preserve `data/`.
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.14.0/SHA256SUMS) · [Notas da versão](docs/release-notes-0.14.0.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.15.0/SHA256SUMS) · [Notas da versão](docs/release-notes-0.15.0.md)
 
 Ainda falta testá-lo em um desktop KDE Plasma real e em mais computadores Windows: qualquer relato ajuda.
 
@@ -196,9 +196,9 @@ Ainda falta testá-lo em um desktop KDE Plasma real e em mais computadores Windo
 No Windows, abra o instalador. No Linux, execute o comando da sua distribuição junto ao pacote baixado (o `.rpm` não é assinado):
 
 ```sh
-sudo apt install ./cajonera_0.14.0-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.14.0-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.14.0-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.15.0-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.15.0-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.15.0-1.x86_64.rpm      # openSUSE
 ```
 
 No NixOS, ou em outro Linux com flakes do Nix ativados:
@@ -226,7 +226,7 @@ bash packaging/macos/build.sh target/release/cajonera
 Instale para o usuário atual em `~/Applications`. O instalador pergunta, com `[y/N]` (Não) como padrão, antes de mudar o gerenciador de arquivos padrão; ele cria um backup automático e pode restaurar o Finder sem deixar rastros:
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.14.0-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.15.0-macos-$(uname -m).zip"
 bash packaging/macos/install.sh --restore-default-file-manager
 ```
 
@@ -257,7 +257,7 @@ Para instalar a partir do código-fonte no Linux, cole este bloco em um agente c
 
 ```text
 Instale o Cajonera para o meu usuário do Linux a partir do repositório público
-https://github.com/javicordero/cajonera (v0.14.0).
+https://github.com/javicordero/cajonera (v0.15.0).
 Verifique os requisitos em docs/install.md: o rustup seleciona o Rust
 1.100.1 a partir de rust-toolchain.toml, e o Linux precisa de libxkbcommon,
 wayland e um driver Vulkan funcional. Use uma cópia limpa e não use sudo.
