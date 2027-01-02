@@ -528,25 +528,27 @@ pub(crate) fn context_menu_model(s: &AppState) -> MenuView {
         .as_ref()
         .is_some_and(|key| super::icon_overrides::has_override(s, key));
 
-    let mut items = vec![
-        menu_entry(
-            "open",
-            t("ops.open"),
-            Some("Enter"),
-            selection > 0,
-            false,
-            false,
-            MenuCmd::Open,
-        ),
-        menu_entry(
+    let mut items = vec![menu_entry(
+        "open",
+        t("ops.open"),
+        Some("Enter"),
+        selection > 0,
+        false,
+        false,
+        MenuCmd::Open,
+    )];
+    if cursor_dir {
+        items.push(menu_entry(
             "open-tab",
             t("ops.open_new_tab"),
             None,
-            cursor_dir,
+            true,
             false,
             false,
             MenuCmd::OpenTab,
-        ),
+        ));
+    }
+    items.extend([
         MenuItemView::separator(),
         menu_entry(
             "open-with",
@@ -615,11 +617,15 @@ pub(crate) fn context_menu_model(s: &AppState) -> MenuView {
         ),
         MenuItemView::separator(),
         MenuItemView::new("compress-to", t("archive.compress_to")).action(MenuCmd::CompressMenu),
-    ];
+    ]);
     if secret_class.is_some_and(|class| class != cajonera_core::secret::SecretClass::Normal) {
-        // After Open / Open in New Tab (indexes 0-1), before the separator.
+        // After Open (and Open in New Tab on folders), before the first separator.
+        let after_open = items
+            .iter()
+            .position(|item| item.separator)
+            .unwrap_or(items.len());
         items.splice(
-            2..2,
+            after_open..after_open,
             [
                 menu_entry(
                     "secret-open-now",
@@ -690,16 +696,18 @@ pub(crate) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::Rename,
         ),
-        menu_entry(
+    ]);
+    if cfg!(windows) {
+        items.push(menu_entry(
             "share",
             t("ops.share"),
             None,
-            cfg!(windows) && selection > 0,
+            selection > 0,
             false,
             false,
             MenuCmd::Share,
-        ),
-    ]);
+        ));
+    }
     if s.kdeconnect_available {
         let has_sendable_file = !super::kdeconnect::sendable_paths(s, None).is_empty();
         items.push(menu_entry(
@@ -2585,6 +2593,15 @@ fn run_shortcut_action(
             focus_file_view(state, tx);
         }
         SA::ZoomIn | SA::ZoomOut | SA::ZoomReset => {
+            if state.quick_preview.is_some() {
+                let zoom = match action {
+                    SA::ZoomIn => state.preview_zoom.step(1),
+                    SA::ZoomOut => state.preview_zoom.step(-1),
+                    _ => Default::default(),
+                };
+                super::layout::zoom_quick_preview(state, zoom, None, tx);
+                return true;
+            }
             let Some(pane) = state.active_pane_id() else {
                 return true;
             };

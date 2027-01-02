@@ -653,6 +653,7 @@
   "sizes.sidebar": "Sidebar",
   "sizes.toolbar": "Toolbar",
   "sizes.status": "Status bar",
+  "sizes.menu": "Context menus",
   "sizes.sections": "Section spacing",
   "sizes.gap": "Spacing",
   "sizes.photo": "Photo size",

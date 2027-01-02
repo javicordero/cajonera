@@ -26,13 +26,14 @@ pub(crate) enum Size {
     Tabs,
     TabGap,
     Status,
+    Menu,
     Zoom,
     General,
 }
 pub(crate) use Size::*;
-const ALL: [Size; 15] = [
+const ALL: [Size; 16] = [
     Details, List, Grid, Photos, Side, SideIcon, Sections, Tools, ToolIcon, Buttons, Tabs, TabGap,
-    Status, Zoom, General,
+    Status, Menu, Zoom, General,
 ];
 /// Matches the horizontal padding of rune_settings headers and fields.
 const ROW_PADDING: f32 = 14.;
@@ -42,6 +43,7 @@ const GROUPS: &[(Size, &[Size])] = &[
     (Tools, &[Tools, ToolIcon, Buttons]),
     (Tabs, &[Tabs, TabGap]),
     (Status, &[Status]),
+    (Menu, &[Menu]),
     (Grid, &[Zoom, Grid]),
     (Details, &[Details]),
     (List, &[List]),
@@ -63,6 +65,7 @@ impl Size {
             Tabs => ("tabs", 32, 36, 64),
             TabGap => ("tab_gap", 0, 2, 20),
             Status => ("status", 20, 30, 64),
+            Menu => ("menu", 18, 26, 48),
             Zoom => (
                 "zoom",
                 cajonera_core::config::ICON_SIZE_MIN,
@@ -82,6 +85,7 @@ impl Size {
             Tools => "sizes.toolbar",
             Tabs => "shortcuts.group.tabs",
             Status => "sizes.status",
+            Menu => "sizes.menu",
             Grid => "view.mode.icons",
             Photos => "view.mode.photos",
             Details => "view.mode.details",
@@ -108,7 +112,7 @@ impl Size {
     }
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-struct Values([Option<u16>; 15]);
+pub(crate) struct Values([Option<u16>; 16]);
 impl Values {
     fn get(self, k: Size) -> u16 {
         self.0[k as usize].unwrap_or(k.spec().2)
@@ -152,6 +156,11 @@ pub(crate) fn load(s: &mut AppState, a: &Appearance) {
     let mut v = Values::default();
     for (key, n) in ALL.into_iter().zip(Density::from(a.file_density).values()) {
         v.put(key, n.into());
+    }
+    match a.file_density {
+        cajonera_core::config::FileDensity::Compact => v.put(Menu, 22),
+        cajonera_core::config::FileDensity::Spacious => v.put(Menu, 30),
+        cajonera_core::config::FileDensity::Normal => {}
     }
     for k in ALL {
         if let Some(&n) = a.sizes.get(k.spec().0) {
@@ -234,11 +243,17 @@ pub(crate) fn finish_preview(s: &mut AppState) {
 }
 // Render-only scope. Event handlers always read the owning window's state.
 thread_local! {static CURRENT:Cell<Values>=Cell::default();}
-pub(crate) fn with_sizes<T>(s: &State, f: impl FnOnce() -> T) -> T {
-    let old = CURRENT.replace(s.values);
+pub(crate) fn snapshot(s: &State) -> Values {
+    s.values
+}
+pub(crate) fn with_values<T>(v: Values, f: impl FnOnce() -> T) -> T {
+    let old = CURRENT.replace(v);
     let result = f();
     CURRENT.set(old);
     result
+}
+pub(crate) fn with_sizes<T>(s: &State, f: impl FnOnce() -> T) -> T {
+    with_values(s.values, f)
 }
 pub(crate) fn px(k: Size, fallback: f32) -> f32 {
     CURRENT.get().0[k as usize].map_or(fallback, f32::from)
@@ -455,6 +470,7 @@ fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
         Photos => &[4, 8, 14],
         Zoom => &[48, 64, 80, 96, 128, 192],
         Side => &[22, 32],
+        Menu => &[22, 26, 30],
         General => &[50],
         _ => &[],
     };

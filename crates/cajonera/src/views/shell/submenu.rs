@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use rune::{Align, El, Key, KeyEvent, Mods, Side, Tx, el};
 
-use super::super::{Ink as _, metrics};
+use super::super::Ink as _;
 use super::keys::run_menu_cmd_on;
 use super::overlays::{
-    MENU_GAP, MENU_PAD, MENU_SEPARATOR_H, menu_item, menu_size, submenu_surface,
+    MENU_GAP, MENU_PAD, MENU_SEPARATOR_H, menu_item, menu_row_height, menu_size, submenu_surface,
 };
 use super::{MenuItemView, MenuView, menu_search};
 use crate::state::AppState;
@@ -217,7 +217,7 @@ pub(super) fn size(menu: &MenuView) -> (f32, f32) {
 }
 
 fn max_items_h() -> f32 {
-    MAX_ROWS * (metrics::MENU_ROW + MENU_GAP)
+    MAX_ROWS * (menu_row_height() + MENU_GAP)
 }
 
 /// Distance from the top of an untitled `menu` to its entry at `index`.
@@ -230,7 +230,7 @@ pub(super) fn entry_top(menu: &MenuView, index: usize) -> f32 {
                     + if item.separator {
                         MENU_SEPARATOR_H
                     } else {
-                        metrics::MENU_ROW
+                        menu_row_height()
                     }
             })
             .sum::<f32>()

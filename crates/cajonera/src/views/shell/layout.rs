@@ -229,6 +229,14 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .center()
                 .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
+                .on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, tx| {
+                    let Some(notches) = zoom_notches(&wheel) else {
+                        return false;
+                    };
+                    let steps = s.zoom_steps(notches);
+                    zoom_quick_preview(s, s.preview_zoom.step(steps), None, tx);
+                    true
+                })
                 .child(
                     col()
                         .key("quick-preview")
@@ -239,6 +247,8 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
                         .fill(p.surface_overlay.ink())
                         .border(1.0, p.border_subtle.ink())
                         .shadow(8.0, 24.0, p.shadow.ink().alpha(0.2))
+                        .focusable(true)
+                        .no_focus_ring()
                         .role("dialog")
                         .label(t("preview.title"))
                         .modal(true, |s: &mut AppState| {
@@ -2011,22 +2021,28 @@ impl QuickLook {
             .map(|files::Thumbnail(px)| px.size());
         let Some((x, y)) = pixels.map(|(x, y)| (x.max(1) as f32, y.max(1) as f32)) else {
             return Self {
-                dialog: (max_w.min(720.0), max_h.min(540.0)),
+                dialog: (
+                    (w * 0.82).clamp(720.0, 1120.0).min(max_w),
+                    (h * 0.84).clamp(540.0, 860.0).min(max_h),
+                ),
                 picture: None,
             };
         };
         let (side, ends) = QUICK_LOOK_CHROME;
-        let width = max_w.min(544.0);
-        let height = ((width - side) * y / x + ends)
-            .clamp(210.0, 608.0)
-            .min(max_h);
+        let base_max_w = (w * 0.82).max(544.0).min(max_w);
+        let base_max_h = (h * 0.84).max(608.0).min(max_h);
+        let avail_w = (base_max_w - side).max(1.0);
+        let avail_h = (base_max_h - ends).max(1.0);
+        let base_fit = (avail_w / x).min(avail_h / y).max(0.0);
+        let base_w = (x * base_fit + side).clamp(320.0_f32.min(max_w), base_max_w);
+        let base_h = (y * base_fit + ends).clamp(210.0_f32.min(max_h), base_max_h);
         let zoom = s.preview_zoom.factor();
-        let fit = ((width - side) / x).min((height - ends) / y).max(0.0) * zoom;
+        let fit = base_fit * zoom;
         let picture = (x * fit, y * fit);
         Self {
             dialog: (
-                (picture.0 + side).clamp(width, max_w),
-                (picture.1 + ends).clamp(height, max_h),
+                (picture.0 + side).clamp(base_w, max_w),
+                (picture.1 + ends).clamp(base_h, max_h),
             ),
             picture: Some(picture),
         }
@@ -2044,7 +2060,7 @@ impl QuickLook {
 
 /// Changes the zoom of Quick Look. What a picture has `at` a point of the room for it, or in
 /// the middle, stays where it is on screen.
-fn zoom_quick_preview(
+pub(super) fn zoom_quick_preview(
     s: &mut AppState,
     zoom: crate::preview::Zoom,
     at: Option<(f32, f32)>,

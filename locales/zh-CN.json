@@ -653,6 +653,7 @@
   "sizes.sidebar": "侧边栏",
   "sizes.toolbar": "工具栏",
   "sizes.status": "状态栏",
+  "sizes.menu": "右键菜单",
   "sizes.sections": "分区间距",
   "sizes.gap": "间距",
   "sizes.photo": "照片大小",

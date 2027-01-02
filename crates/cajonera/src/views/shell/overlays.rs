@@ -1906,11 +1906,16 @@ pub(super) fn context_menu(
 /// Narrowest menu, in points.
 const MENU_MIN_W: f32 = 252.0;
 /// Padding between the menu surface and its items.
-pub(super) const MENU_PAD: f32 = 5.0;
+pub(super) const MENU_PAD: f32 = 4.0;
 /// Gap between items.
 pub(super) const MENU_GAP: f32 = 1.0;
 /// Height of a separator row.
-pub(super) const MENU_SEPARATOR_H: f32 = 11.0;
+pub(super) const MENU_SEPARATOR_H: f32 = 8.0;
+
+/// Configured row height for context and submenu entries.
+pub(super) fn menu_row_height() -> f32 {
+    crate::views::sizing::px(crate::views::sizing::Menu, metrics::MENU_ROW)
+}
 /// Item padding at the start edge, and vertical padding of the title.
 pub(super) const MENU_ITEM_PAD: f32 = 10.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
@@ -2093,7 +2098,7 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
             height += MENU_SEPARATOR_H;
             continue;
         }
-        height += metrics::MENU_ROW;
+        height += menu_row_height();
         let mut row = MENU_ITEM_PAD
             + if menu.has_leading_marks() {
                 MENU_LEADING_W + MENU_ITEM_PAD
@@ -2157,7 +2162,7 @@ pub(super) fn menu_row(
     };
     let mut row = row()
         .key(format!("menu/{}", item.key))
-        .h(metrics::MENU_ROW)
+        .h(menu_row_height())
         .pl(MENU_ITEM_PAD)
         .pr(MENU_ITEM_PAD_END)
         .gap(MENU_ITEM_PAD)

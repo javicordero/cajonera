@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cajonera_core::{FileEntry, SortBy, ThumbClass};
+use cajonera_core::{FileEntry, ThumbClass};
 use rune::{El, Key, KeyEvent, Phase, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
@@ -480,16 +480,18 @@ pub(crate) fn render<S: FilesHost>(
         .as_ref()
         .map(|timeline| timeline.at(wall.first_from(scroll_top)));
 
-    // Top timeline strip: current month/year + quick year pills (or "Sort by date" prompt).
-    root = root.child(timeline_header::<S>(
-        pane,
-        photos.jump_open,
-        &p,
-        &wall,
-        timeline.as_deref(),
-        showing,
-        locale,
-    ));
+    // Top timeline strip: current month/year + quick year pills when sorted by date.
+    if let (Some(timeline), Some(showing)) = (timeline.as_deref(), showing) {
+        root = root.child(timeline_header::<S>(
+            pane,
+            photos.jump_open,
+            &p,
+            &wall,
+            timeline,
+            showing,
+            locale,
+        ));
+    }
 
     let band_count = ((wall.height / BAND_H).ceil() as usize).max(1);
     let wall_vis = Rc::clone(&wall);
@@ -715,14 +717,14 @@ fn handle_photo_key<S: FilesHost>(
 }
 
 /// The strip over the wall: the period on screen, which opens the list of months, and the
-/// years; or an offer to sort by date when the listing is in another order.
+/// years. Shown only when the listing is in date order.
 fn timeline_header<S: FilesHost>(
     pane: u32,
     open: bool,
     p: &Palette,
     wall: &Wall,
-    timeline: Option<&Timeline>,
-    showing: Option<Stretch>,
+    timeline: &Timeline,
+    showing: Stretch,
     locale: Locale,
 ) -> El {
     let bar = row()
@@ -734,29 +736,6 @@ fn timeline_header<S: FilesHost>(
         .center_y()
         .fill(crate::theme::window_fill(p.surface).to_rune())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.to_rune());
-    let (Some(timeline), Some(showing)) = (timeline, showing) else {
-        let hint = tr(
-            "photos.sort_hint",
-            "Sort by modified date to show the months and years timeline",
-        );
-        let sort = tr("photos.sort_by_date", "Sort by date");
-        return bar
-            .child(
-                text(hint)
-                    .font(TYPE_SMALL.rune())
-                    .color(p.text_muted.to_rune())
-                    .grow(1.0)
-                    .truncate(),
-            )
-            .child(
-                chip("photos/sort-by-date".to_owned(), sort, false, p).on_press(
-                    move |s: &mut S, tx: &mut Tx| {
-                        s.focus_pane(pane, tx);
-                        s.sort_requested(SortBy::Modified, true);
-                    },
-                ),
-            );
-    };
 
     let arrow = if open { "▴" } else { "▾" };
     let title = format!("{} {arrow}", timeline.title(showing, locale));

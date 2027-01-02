@@ -7648,7 +7648,7 @@ mod tests {
                     .rect
             };
             let start = rect(&rt, "quick-preview/thumb");
-            assert!((start[2] - 512.0).abs() < 1.0, "{start:?}");
+            assert!((start[2] - 935.6).abs() < 1.5, "{start:?}");
             for step in 1..=7 {
                 press(&mut rt, Key::Command('+'), rune::Mods::CTRL);
                 let _ = rt.frame(f64::from(step));
@@ -7667,7 +7667,7 @@ mod tests {
                 }
             }
             let end = rect(&rt, "quick-preview/thumb");
-            assert!((end[2] - 1536.0).abs() < 2.0, "three times: {end:?}");
+            assert!((end[2] - 2806.8).abs() < 3.0, "three times: {end:?}");
 
             // Dragging takes the picture along, up to its edges.
             let (x, y) = (590.0, 380.0);
@@ -7712,6 +7712,18 @@ mod tests {
             // The edges of the picture stay at the edges of the room, so allow what that moves.
             assert!((before.0 - after.0).abs() < 0.05, "{before:?} {after:?}");
             assert!((before.1 - after.1).abs() < 0.08, "{before:?} {after:?}");
+
+            // Ctrl+- still zooms Quick Look even after clicking the image (not the close button).
+            let before_key = rect(&rt, "quick-preview/thumb")[2];
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(55.0);
+            press(&mut rt, Key::Command('-'), rune::Mods::CTRL);
+            let _ = rt.frame(60.0);
+            assert!(
+                rect(&rt, "quick-preview/thumb")[2] < before_key,
+                "Ctrl+- after clicking the image should still zoom Quick Look"
+            );
         });
     }
 
