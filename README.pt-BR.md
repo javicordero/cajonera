@@ -201,6 +201,14 @@ sudo dnf install ./cajonera-0.14.0-1.x86_64.rpm                              # F
 sudo zypper install --allow-unsigned-rpm ./cajonera-0.14.0-1.x86_64.rpm      # openSUSE
 ```
 
+No NixOS, ou em outro Linux com flakes do Nix ativados:
+
+```sh
+nix run github:javicordero/cajonera
+```
+
+Consulte [Instalar o Cajonera](docs/install.md#nix-flake) para `nix build`, `nix develop` e o módulo do NixOS. O Cajonera não está no nixpkgs.
+
 <details>
 <summary><b>macOS (experimental)</b></summary>
 

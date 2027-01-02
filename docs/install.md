@@ -1,6 +1,6 @@
 # Installing Cajonera
 
-**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions (0.14.0 is the current release) with a Windows x64 installer and portable ZIP, a `.deb`, an `.rpm`, a per-user tarball and an AppImage for Linux, and experimental ZIPs for macOS; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template.
+**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions (0.14.0 is the current release) with a Windows x64 installer and portable ZIP, a `.deb`, an `.rpm`, a per-user tarball and an AppImage for Linux, and experimental ZIPs for macOS; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template. NixOS and other Nix setups can build the Linux package from the flake in this repository; Cajonera is not in nixpkgs.
 
 ## Requirements
 
@@ -94,6 +94,38 @@ Smoke test performed: two runs with a fake binary and `PREFIX=/tmp/...` both suc
 cd packaging/arch
 makepkg -si
 ```
+
+### Nix flake
+
+The repository ships a Linux flake (`flake.nix`, `flake.lock`, `nix/`). It is not a release artifact: Nix builds Cajonera from the tracked sources, pins nixpkgs, and wraps the binary with Wayland, libxkbcommon, Vulkan, fontconfig and GStreamer. Windows and macOS are out of scope for this flake. Cajonera is not packaged in nixpkgs.
+
+Nix needs the experimental `nix-command` and `flakes` features. From a checkout, or directly from GitHub:
+
+```sh
+nix run github:javicordero/cajonera
+nix build github:javicordero/cajonera
+nix develop
+```
+
+`nix run` starts the wrapped binary. `nix build` writes `./result`. `nix develop` opens a shell with the pinned Rust toolchain pieces from nixpkgs, pkg-config and the Linux libraries. Uncommitted files are left out of a flake build until they are staged.
+
+On NixOS, add the flake input and enable the module:
+
+```nix
+{
+  inputs.cajonera.url = "github:javicordero/cajonera";
+  outputs = { nixpkgs, cajonera, ... }: {
+    nixosConfigurations.host = nixpkgs.lib.nixosSystem {
+      modules = [
+        cajonera.nixosModules.default
+        { programs.cajonera.enable = true; }
+      ];
+    };
+  };
+}
+```
+
+The Nix build does not use the in-app updater: the store path is immutable, so update by rebuilding the flake. Quick Look still needs a working Vulkan driver on the host. The wrapped package already includes GStreamer plugins for playback.
 
 ## Set as default file manager (explicit action only)
 

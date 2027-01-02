@@ -62,6 +62,16 @@ bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appi
 
 Linux artifacts land in `packaging/linux/out/` and the Windows installer and portable ZIP in `packaging/out/`. The version comes from `[workspace.package]` in `Cargo.toml`; the workflow also checks `AppVersion` in `packaging/cajonera.iss`.
 
+On Linux, with Nix flakes enabled:
+
+```sh
+nix build
+nix run
+nix develop
+```
+
+See [install.md](install.md#nix-flake).
+
 ## Rune dev loop
 
 From `crates/cajonera` (where `rune.toml` lives):

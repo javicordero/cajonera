@@ -60,6 +60,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   (`docs/install.md`, `packaging/arch/PKGBUILD`).
 - Instalación local: `./packaging/install.sh` (`PREFIX=` y
   `CAJONERA_BINARY=`); paquete Arch: `makepkg --nodeps`, solo local.
+- Flake Nix (Linux): `nix build`, `nix run`, `nix develop`.
 - Empaquetado Linux: `packaging/linux/build-{tarball,deb,rpm,appimage}.sh`
   (salida en `packaging/linux/out/`); instalador Windows:
   `packaging/build-installer.ps1` (salida en `packaging/out/`); empaquetado

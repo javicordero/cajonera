@@ -1,0 +1,67 @@
+name: Nix flake
+
+on:
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "vendor/**"
+      - "assets/**"
+      - "packaging/linux/org.cajonera.fileops.policy"
+      - "LICENSE"
+      - ".github/workflows/nix.yml"
+  push:
+    branches: [main]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "vendor/**"
+      - "assets/**"
+      - "packaging/linux/org.cajonera.fileops.policy"
+      - "LICENSE"
+      - ".github/workflows/nix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: nix build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Build the Linux package
+        run: nix build .#cajonera --print-build-logs
+
+      - name: Check the wrapped binary and desktop files
+        run: |
+          set -euo pipefail
+          test -x result/bin/cajonera
+          test -x result/bin/.cajonera-wrapped
+          test -f result/share/applications/cajonera.desktop
+          test -f result/share/polkit-1/actions/org.cajonera.fileops.policy
+          test -f result/share/icons/hicolor/scalable/apps/cajonera.svg
+          readelf -d result/bin/.cajonera-wrapped | grep -F "libxkbcommon"
+          grep -F "CAJONERA_EXE" result/bin/cajonera
+          grep -F "/bin/.cajonera-wrapped" result/share/polkit-1/actions/org.cajonera.fileops.policy

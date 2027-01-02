@@ -38,5 +38,9 @@ Desktop.ini
 packaging/out/
 packaging/linux/out/
 
+# Nix build outputs
+/result
+/result-*
+
 # Local demo / social videos (never committed)
 videos/

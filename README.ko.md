@@ -201,6 +201,14 @@ sudo dnf install ./cajonera-0.14.0-1.x86_64.rpm                              # F
 sudo zypper install --allow-unsigned-rpm ./cajonera-0.14.0-1.x86_64.rpm      # openSUSE
 ```
 
+NixOS이거나 Nix flakes를 켠 다른 Linux에서는:
+
+```sh
+nix run github:javicordero/cajonera
+```
+
+`nix build`, `nix develop`, NixOS 모듈은 [Cajonera 설치](docs/install.md#nix-flake)를 보세요. Cajonera는 nixpkgs에 없습니다.
+
 <details>
 <summary><b>macOS(실험적)</b></summary>
 
