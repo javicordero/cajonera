@@ -297,10 +297,30 @@ fn main() {
     let ignored = args.iter().any(|a| a == "--ignored");
     let exact = args.iter().any(|a| a == "--exact");
     let mut filters: Vec<&str> = Vec::new();
+    let mut after_dashdash = false;
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        if matches!(arg, "--format" | "--skip" | "--test-threads") {
+        if after_dashdash {
+            filters.push(arg);
+            i += 1;
+            continue;
+        }
+        if arg == "--" {
+            after_dashdash = true;
+            i += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "--color"
+                | "--format"
+                | "--skip"
+                | "--test-threads"
+                | "--logfile"
+                | "--shuffle-seed"
+                | "-Z"
+        ) {
             i += 2;
             continue;
         }
