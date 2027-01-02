@@ -138,10 +138,6 @@ jobs:
           rustup toolchain install
           rustup component add rustfmt clippy
 
-      - name: Install cargo-nextest
-        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
-        uses: taiki-e/install-action@nextest
-
       - uses: Swatinem/rust-cache@v2
         if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
         with:
@@ -178,10 +174,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            cargo nextest run --locked --no-fail-fast --workspace
-            cargo test --locked --workspace --doc
+            cargo test --locked --workspace
           else
-            python3 .github/scripts/ci_select.py test --runner nextest --base "$BASE_SHA" --head "$HEAD_SHA"
+            python3 .github/scripts/ci_select.py test --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
 
       - name: Write job summary
