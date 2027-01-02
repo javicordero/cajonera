@@ -86,6 +86,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::keys::poll_terminal_job(state);
     changed |= crate::views::shell::preferences::settle_terminal_detection(state);
     changed |= crate::columns::poll(state, tx);
+    changed |= crate::tree::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible(), tx.scale());
     changed |= crate::views::shell::media_preview::poll(state, tx);
     changed |= poll_secret_expiry(state, tx);

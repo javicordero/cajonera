@@ -814,6 +814,8 @@
   "view.empty": "이 폴더는 비어 있습니다",
   "view.empty.body": "파일을 여기에 놓거나 붙여넣어 추가하세요.",
   "view.error.read": "이 폴더를 읽을 수 없습니다: {{error}}",
+  "view.folder.collapse": "내용 숨기기",
+  "view.folder.expand": "내용 표시",
   "view.error.title": "이 폴더를 열 수 없습니다",
   "view.group_by_kind": "종류별로 그룹화",
   "view.hide_hidden": "숨김 파일 숨기기",

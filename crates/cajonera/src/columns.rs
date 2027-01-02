@@ -24,21 +24,32 @@ const FOLLOW: Duration = Duration::from_secs(1);
 
 /// What a listing answers. A new generation of the pane asks again.
 #[derive(Clone, Copy, PartialEq)]
-struct Request {
+pub(crate) struct Request {
     generation: Generation,
     sort: SortSpec,
     show_hidden: bool,
 }
 
-struct Listing {
-    entries: Vec<FileEntry>,
+impl Request {
+    pub(crate) fn of(state: &AppState, pane: PaneId) -> Option<Self> {
+        let shown = state.pane(pane)?;
+        Some(Self {
+            generation: shown.dir.generation,
+            sort: shown.dir.sort,
+            show_hidden: state.show_hidden,
+        })
+    }
+}
+
+pub(crate) struct Listing {
+    pub(crate) entries: Vec<FileEntry>,
     stamp: Option<SystemTime>,
 }
 
-struct Job {
-    request: Request,
+pub(crate) struct Job {
+    pub(crate) request: Request,
     /// `None` when the folder did not change.
-    reply: rune::task::Reply<Result<Option<Listing>, String>>,
+    pub(crate) reply: rune::task::Reply<Result<Option<Listing>, String>>,
     cancel: CancelToken,
     started: Instant,
 }
@@ -66,6 +77,28 @@ impl Load {
             job: None,
         }
     }
+}
+
+/// Starts reading `dir` on a worker, unless it still has the `known` time.
+pub(crate) fn read(
+    dir: &Path,
+    request: Request,
+    known: Option<SystemTime>,
+    wake: &Option<Waker>,
+    now: Instant,
+) -> std::io::Result<Job> {
+    let cancel = CancelToken::default();
+    let dir = dir.to_path_buf();
+    let token = cancel.clone();
+    let reply = rune::task::spawn_reply("side-column", wake.clone(), move || {
+        list(&dir, request.sort, request.show_hidden, known, token)
+    })?;
+    Ok(Job {
+        request,
+        reply,
+        cancel,
+        started: now,
+    })
 }
 
 /// Collects and starts reads for one column. Returns whether it changed.
@@ -108,20 +141,8 @@ fn advance(
                 loaded.sort == request.sort && loaded.show_hidden == request.show_hidden
             })
         });
-        let cancel = CancelToken::default();
-        let dir = column.dir.clone();
-        let token = cancel.clone();
-        match rune::task::spawn_reply("side-column", wake.clone(), move || {
-            list(&dir, request.sort, request.show_hidden, known, token)
-        }) {
-            Ok(reply) => {
-                column.load.job = Some(Job {
-                    request,
-                    reply,
-                    cancel,
-                    started: now,
-                });
-            }
+        match read(&column.dir, request, known, wake, now) {
+            Ok(job) => column.load.job = Some(job),
             Err(error) => {
                 column.load.loaded = Some(request);
                 column.listing = SideListing::Failed(error.to_string());
@@ -200,16 +221,12 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let mut changed = false;
     for pane in state.visible_panes() {
-        let Some((request, complete)) = state.pane(pane).map(|shown| {
-            let request = Request {
-                generation: shown.dir.generation,
-                sort: shown.dir.sort,
-                show_hidden: state.show_hidden,
-            };
-            (request, shown.dir.state == ListingState::Complete)
-        }) else {
+        let Some(request) = Request::of(state, pane) else {
             continue;
         };
+        let complete = state
+            .pane(pane)
+            .is_some_and(|shown| shown.dir.state == ListingState::Complete);
         let wake = state.wake.clone();
         let Some(files) = state
             .files

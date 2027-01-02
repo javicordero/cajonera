@@ -814,6 +814,8 @@
   "view.empty": "このフォルダーは空です",
   "view.empty.body": "ファイルをここにドロップするか貼り付けて追加します。",
   "view.error.read": "このフォルダーを読み取れませんでした：{{error}}",
+  "view.folder.collapse": "内容を隠す",
+  "view.folder.expand": "内容を表示",
   "view.error.title": "このフォルダーを開けません",
   "view.group_by_kind": "種類別にグループ化",
   "view.hide_hidden": "隠しファイルを表示しない",

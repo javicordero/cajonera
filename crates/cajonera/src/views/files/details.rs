@@ -363,7 +363,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 let files = s.files();
                 page_rows(files.details.viewport_h, row_h)
             };
-            nav_key(s, ev, page, "files/details", tx)
+            super::tree::arrow_key(s, ev, tx) || nav_key(s, ev, page, "files/details", tx)
         });
 
     if let Some(cursor) = s.files().selection.cursor() {
@@ -564,11 +564,19 @@ fn cell_el<S: FilesHost>(
                         s.note_cascade_anchor(&layout_key, r);
                     });
             }
-            let mut name = row()
-                .gap(8.0)
-                .center_y()
-                .w_full()
-                .h_full()
+            let mut name = row().gap(8.0).center_y().w_full().h_full();
+            if s.has_arrows() {
+                let path = entry.path();
+                let level = s.open_in_place_level(&path) as f32;
+                let open = (entry.kind.is_dir() && s.can_open_in_place())
+                    .then(|| s.is_open_in_place(&path));
+                let key = format!("details/arrow/{}", path.display());
+                let arrow = super::tree::arrow(&path, open, key, p, S::toggle_in_place);
+                name = name
+                    .gap(4.0)
+                    .child(row().h_full().pl(level * super::tree::ARROW).child(arrow));
+            }
+            name = name
                 .child(super::row_handle::<S>(
                     &entry.path(),
                     entry.kind.is_dir(),

@@ -110,14 +110,33 @@ impl SelectionModel {
     }
 
     /// The selected paths in listing order (for operations and the status bar).
+    ///
+    /// With a folder open in place, it and its contents can be selected together. The folder
+    /// already takes them along: an operation that got both would act on them twice.
     pub fn selected_in_order(&self, entries: &[FileEntry]) -> Vec<PathBuf> {
+        let nested = self.nested();
         entries
             .iter()
             .filter_map(|e| {
                 let p = e.path();
-                self.selected.contains(&p).then_some(p)
+                (self.selected.contains(&p) && !nested.contains(p.as_path())).then_some(p)
             })
             .collect()
+    }
+
+    /// Selected paths inside another selected one. Paths sort by component, so they come
+    /// right after it.
+    fn nested(&self) -> BTreeSet<&Path> {
+        let mut outer: Option<&Path> = None;
+        let mut nested = BTreeSet::new();
+        for path in self.selected() {
+            if outer.is_some_and(|outer| path.starts_with(outer)) {
+                nested.insert(path);
+            } else {
+                outer = Some(path);
+            }
+        }
+        nested
     }
 
     /// Sum of the sizes of the selected regular files (folders contribute zero).

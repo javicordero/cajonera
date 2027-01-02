@@ -814,6 +814,8 @@
   "view.empty": "Questa cartella è vuota",
   "view.empty.body": "Rilascia o incolla qui i file per aggiungerli.",
   "view.error.read": "Impossibile leggere questa cartella: {{error}}",
+  "view.folder.collapse": "Nascondi contenuto",
+  "view.folder.expand": "Mostra contenuto",
   "view.error.title": "Impossibile aprire questa cartella",
   "view.group_by_kind": "Raggruppa per tipo",
   "view.hide_hidden": "Nascondi file nascosti",

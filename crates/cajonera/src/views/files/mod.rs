@@ -30,6 +30,7 @@ pub mod kind;
 pub mod list;
 pub mod photos;
 pub mod selection;
+pub(crate) mod tree;
 pub mod type_icons;
 
 pub use columns::ColumnsState;
@@ -675,6 +676,24 @@ pub trait FilesHost: 'static {
     fn open_entry(&mut self, path: &Path, _is_dir: bool, tx: &mut Tx) {
         self.open_path(path, tx);
     }
+    /// Whether folders have an arrow that opens them in place.
+    fn has_arrows(&self) -> bool {
+        false
+    }
+    /// Whether the arrows work now: a filter shows the plain folder.
+    fn can_open_in_place(&self) -> bool {
+        false
+    }
+    /// Whether the folder at `path` shows its contents below it.
+    fn is_open_in_place(&self, _path: &Path) -> bool {
+        false
+    }
+    /// How many folders open in place hold `path`.
+    fn open_in_place_level(&self, _path: &Path) -> usize {
+        0
+    }
+    /// Shows the contents of the folder at `path` below it, or hides them.
+    fn toggle_in_place(&mut self, _path: &Path, _tx: &mut Tx) {}
     /// Columns view: go to the parent folder.
     fn leave_folder(&mut self, _tx: &mut Tx) {}
     /// Columns view: go into the selected folder.
@@ -941,6 +960,8 @@ pub struct FilesPane {
     /// scroll position and thumbnails stay intact until the sorted result
     /// arrives and swaps in atomically.
     refresh_listing: Option<Vec<FileEntry>>,
+    /// Folders open in place.
+    tree: tree::Tree,
 }
 
 /// Thumbnail requests one scan may queue (covers a full 1080p/1440p icon grid).
@@ -992,6 +1013,21 @@ fn entry_visible(
     matches_filter(entry, lower) && filters.matches(entry)
 }
 
+/// Every row of a pane before filtering. A filter or another view leaves only its listing.
+fn source_rows<'a>(
+    tree: &'a tree::Tree,
+    entries: &'a [FileEntry],
+    listing: &'a [FileEntry],
+) -> &'a [FileEntry] {
+    if !tree.shown {
+        listing
+    } else if tree.full.is_empty() {
+        entries
+    } else {
+        &tree.full
+    }
+}
+
 impl FilesPane {
     /// Keep the rows, selection and decoded images. Pending requests belong to
     /// the old window's generation counter and cannot complete in the new one.
@@ -1019,6 +1055,7 @@ impl FilesPane {
         self.stream_generation = None;
         self.refresh_listing = None;
         self.files.columns.clear();
+        self.tree.suspend();
         self.files.selection.invalidate();
         self.files.thumb_viewport = Arc::default();
         self.files.thumb_keys = HashMap::new();
@@ -1069,6 +1106,10 @@ impl FilesPane {
         if self.listing.capacity() > self.listing.len() + 1024 {
             self.listing.shrink_to_fit();
         }
+        // A streamed listing starts without the contents of the open folders.
+        if self.has_tree() && !self.tree.shown {
+            self.refilter();
+        }
         self.prune_after_stream();
         if self.listing.len() >= 4096 {
             cajonera_core::platform::trim_process_heap();
@@ -1077,14 +1118,15 @@ impl FilesPane {
 
     fn prune_after_stream(&mut self) {
         let before = self.omitted.len();
-        let listing = &self.listing;
+        let listing = source_rows(&self.tree, &self.entries, &self.listing);
         self.omitted
             .retain(|path| listing.iter().any(|entry| entry.path() == *path));
         if self.omitted.len() != before {
             self.refilter();
         }
         if !self.files.thumb_keys.is_empty() || !self.files.thumb_requested.is_empty() {
-            let live: HashSet<PathBuf> = self.listing.iter().map(FileEntry::path).collect();
+            let live: HashSet<PathBuf> =
+                self.source_entries().iter().map(FileEntry::path).collect();
             self.files
                 .thumb_keys
                 .retain(|path, _| live.contains(path.as_path()));
@@ -1092,7 +1134,9 @@ impl FilesPane {
                 .thumb_requested
                 .retain(|path| live.contains(path.as_path()));
         }
-        self.files.selection.retain_entries(&self.listing);
+        self.files
+            .selection
+            .retain_entries(source_rows(&self.tree, &self.entries, &self.listing));
         if !self.use_listing {
             self.files.selection.retain_visible(&self.entries);
         }
@@ -1124,6 +1168,7 @@ impl FilesPane {
         };
         self.location = Some(path.to_path_buf());
         self.sort = source.sort;
+        self.tree.clear();
         self.listing = source.listing.clone();
         self.use_listing = true;
         self.entries.clear();
@@ -1233,6 +1278,7 @@ impl FilesPane {
                     membership_changed = was_match != self.filters.matches(entry);
                 }
                 if !self.use_listing
+                    && !self.tree.shown
                     && let Ok(i) = self.entries.binary_search_by_key(&entry.id, |e| e.id)
                 {
                     self.entries[i].clone_from(entry);
@@ -1246,7 +1292,7 @@ impl FilesPane {
             self.files.entries_changed();
             membership_changed |= self.active_kind().is_some();
         }
-        if membership_changed {
+        if membership_changed || self.tree.shown {
             self.refilter();
         }
     }
@@ -1337,6 +1383,7 @@ impl FilesPane {
             actions: Vec::new(),
             stream_generation: None,
             refresh_listing: None,
+            tree: tree::Tree::default(),
         }
     }
 
@@ -1371,6 +1418,7 @@ impl FilesPane {
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();
+        self.tree.clear();
         self.listing = entries;
         // Leave shared pixels available to other panes. Forget local correlations.
         self.stream_generation = None;
@@ -1416,6 +1464,8 @@ impl FilesPane {
         self.stream_generation = Some(generation);
         self.refresh_listing = None;
         self.use_listing = true;
+        self.tree.shown = false;
+        self.tree.full = Vec::new();
         if self.listing.capacity() > 4096 {
             self.listing = Vec::new();
         } else {
@@ -1640,6 +1690,11 @@ impl FilesPane {
         if mode != ViewMode::Grid {
             self.files.grid.exit_kind();
         }
+        // Only Details shows folders open in place.
+        if self.has_tree() != self.tree.shown {
+            self.files.visible_dirty = true;
+            self.rebuild();
+        }
         // Photos shows pictures only, and so does a drilled-in category.
         if self.active_kind() != shown || (mode != ViewMode::Grid && self.files.grid.has_folds()) {
             self.files.grid.reset_folds();
@@ -1752,9 +1807,82 @@ impl FilesPane {
         }
     }
 
-    /// The full listing in display order (before filtering).
+    /// Every row in display order (before filtering), with those of the folders open in place.
     pub fn source_entries(&self) -> &[FileEntry] {
+        source_rows(&self.tree, &self.entries, &self.listing)
+    }
+
+    /// The entries of the folder the pane shows, and nothing from the ones open in place.
+    pub fn own_entries(&self) -> &[FileEntry] {
         &self.listing
+    }
+
+    // ---- folders open in place ------------------------------------------------------
+
+    /// Whether folders can be opened in place now. A filter shows the plain folder.
+    fn can_open_folders(&self) -> bool {
+        self.files.mode == ViewMode::Details
+            && self.filter_lower.is_empty()
+            && self.filters.is_empty()
+    }
+
+    /// Whether rows of folders open in place are due among the visible ones.
+    pub(crate) fn has_tree(&self) -> bool {
+        !self.tree.open.is_empty() && self.can_open_folders()
+    }
+
+    /// The folders open in place, for the loader.
+    pub(crate) fn open_folders(
+        &mut self,
+    ) -> impl Iterator<Item = (&PathBuf, &mut tree::OpenFolder)> {
+        self.tree.open.iter_mut()
+    }
+
+    /// Opens the folder at `path` in place. Its contents come later, from the loader.
+    pub(crate) fn open_in_place(&mut self, path: &Path) {
+        self.tree.open.entry(path.to_path_buf()).or_default();
+        self.refresh_tree();
+    }
+
+    /// Hides the contents of the folder at `path`. The selection leaves with them.
+    pub(crate) fn close_in_place(&mut self, path: &Path) {
+        self.tree.close(path);
+        let inside = |at: &Path| at != path && at.starts_with(path);
+        if self.files.selection.cursor().is_some_and(inside) {
+            self.files.selection.select_only(path);
+        }
+        self.refresh_tree();
+    }
+
+    /// Shows what the open folders hold now.
+    pub(crate) fn refresh_tree(&mut self) {
+        self.files.entries_changed();
+        self.files.visible_dirty = true;
+        self.rebuild();
+    }
+
+    fn show_tree(&mut self) {
+        let rows = self.tree.rows(&self.listing);
+        let visible = if self.omitted.is_empty() {
+            self.tree.full = Vec::new();
+            rows
+        } else {
+            let visible = tree::without(&rows, &self.omitted);
+            self.tree.full = rows;
+            visible
+        };
+        let current = if self.use_listing {
+            &self.listing
+        } else {
+            &self.entries
+        };
+        if rows_delta(current, &visible) == RowsDelta::Rekeyed {
+            self.files.entries_changed();
+        }
+        self.tree.shown = true;
+        self.use_listing = false;
+        self.entries = visible;
+        self.files.selection.retain_visible(&self.entries);
     }
 
     // ---- thumbnails -----------------------------------------------------------------
@@ -1883,6 +2011,15 @@ impl FilesPane {
     /// Runs when entries or the filter change, never per frame.
     fn rebuild(&mut self) {
         // Paths that still exist survive; filtered-out ones stay selected on purpose.
+        if self.has_tree() {
+            self.refilter();
+            self.files.selection.retain_entries(source_rows(
+                &self.tree,
+                &self.entries,
+                &self.listing,
+            ));
+            return;
+        }
         self.files.selection.retain_entries(&self.listing);
         self.refilter();
     }
@@ -1893,6 +2030,14 @@ impl FilesPane {
     }
 
     fn refilter_after_prefix(&mut self, matched: usize) {
+        if self.has_tree() {
+            self.show_tree();
+            return;
+        }
+        if std::mem::take(&mut self.tree.shown) {
+            self.tree.full = Vec::new();
+            self.files.entries_changed();
+        }
         let filter = &self.filter_lower;
         let active_kind = self.active_kind();
         // A broad first query (e.g. ".jpg") can cover the entire folder.
@@ -1960,7 +2105,35 @@ impl FilesHost for FilesPane {
     }
 
     fn source_entries(&self) -> &[FileEntry] {
-        &self.listing
+        FilesPane::source_entries(self)
+    }
+
+    fn has_arrows(&self) -> bool {
+        self.files.mode == ViewMode::Details
+    }
+
+    fn can_open_in_place(&self) -> bool {
+        self.can_open_folders()
+    }
+
+    fn is_open_in_place(&self, path: &Path) -> bool {
+        self.tree.open.contains_key(path)
+    }
+
+    fn open_in_place_level(&self, path: &Path) -> usize {
+        if self.tree.shown {
+            tree::level(self.location(), path)
+        } else {
+            0
+        }
+    }
+
+    fn toggle_in_place(&mut self, path: &Path, _tx: &mut Tx) {
+        if self.is_open_in_place(path) {
+            self.close_in_place(path);
+        } else {
+            self.open_in_place(path);
+        }
     }
 
     fn filter_query(&self) -> Option<&str> {

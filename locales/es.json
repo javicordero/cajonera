@@ -814,6 +814,8 @@
   "view.empty": "Esta carpeta está vacía",
   "view.empty.body": "Suelta archivos aquí o pégalos para añadirlos.",
   "view.error.read": "No se pudo leer esta carpeta: {{error}}",
+  "view.folder.collapse": "Ocultar contenido",
+  "view.folder.expand": "Mostrar contenido",
   "view.error.title": "No se puede abrir esta carpeta",
   "view.group_by_kind": "Agrupar por tipo",
   "view.hide_hidden": "Ocultar archivos ocultos",

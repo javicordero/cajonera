@@ -814,6 +814,8 @@
   "view.empty": "This folder is empty",
   "view.empty.body": "Drop files here or paste to add them.",
   "view.error.read": "Could not read this folder: {{error}}",
+  "view.folder.collapse": "Hide contents",
+  "view.folder.expand": "Show contents",
   "view.error.title": "Can't open this folder",
   "view.group_by_kind": "Group by Kind",
   "view.hide_hidden": "Hide Hidden Files",

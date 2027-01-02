@@ -814,6 +814,8 @@
   "view.empty": "此文件夹为空",
   "view.empty.body": "将文件拖放或粘贴到此处即可添加。",
   "view.error.read": "无法读取此文件夹：{{error}}",
+  "view.folder.collapse": "隐藏内容",
+  "view.folder.expand": "显示内容",
   "view.error.title": "无法打开此文件夹",
   "view.group_by_kind": "按种类分组",
   "view.hide_hidden": "不显示隐藏文件",

@@ -5143,6 +5143,33 @@ impl FilesHost for AppState {
             .unwrap_or(&[])
     }
 
+    fn has_arrows(&self) -> bool {
+        // The folders inside an archive are not on disk.
+        self.files_pane().is_some_and(FilesHost::has_arrows) && self.active_archive().is_none()
+    }
+
+    fn can_open_in_place(&self) -> bool {
+        self.has_arrows() && self.files_pane().is_some_and(FilesHost::can_open_in_place)
+    }
+
+    fn is_open_in_place(&self, path: &Path) -> bool {
+        self.files_pane()
+            .is_some_and(|pane| pane.is_open_in_place(path))
+    }
+
+    fn open_in_place_level(&self, path: &Path) -> usize {
+        self.files_pane()
+            .map_or(0, |pane| pane.open_in_place_level(path))
+    }
+
+    fn toggle_in_place(&mut self, path: &Path, tx: &mut Tx) {
+        self.files_pane_mut().toggle_in_place(path, tx);
+        // Rune caps how fast rows travel: closing a folder would take half a second, while
+        // opening one shows its rows at once.
+        tx.instant();
+        tx.request_poll();
+    }
+
     fn filter_query(&self) -> Option<&str> {
         self.files_pane().and_then(|pane| pane.filter_query())
     }

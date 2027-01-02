@@ -814,6 +814,8 @@
   "view.empty": "Dieser Ordner ist leer",
   "view.empty.body": "Dateien hier ablegen oder einfügen, um sie hinzuzufügen.",
   "view.error.read": "Dieser Ordner konnte nicht gelesen werden: {{error}}",
+  "view.folder.collapse": "Inhalt ausblenden",
+  "view.folder.expand": "Inhalt einblenden",
   "view.error.title": "Dieser Ordner kann nicht geöffnet werden",
   "view.group_by_kind": "Nach Art gruppieren",
   "view.hide_hidden": "Versteckte Dateien ausblenden",

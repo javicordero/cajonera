@@ -814,6 +814,8 @@
   "view.empty": "Esta pasta está vazia",
   "view.empty.body": "Solte arquivos aqui ou cole para adicioná-los.",
   "view.error.read": "Não foi possível ler esta pasta: {{error}}",
+  "view.folder.collapse": "Ocultar conteúdo",
+  "view.folder.expand": "Mostrar conteúdo",
   "view.error.title": "Não é possível abrir esta pasta",
   "view.group_by_kind": "Agrupar por tipo",
   "view.hide_hidden": "Ocultar arquivos ocultos",

@@ -1876,6 +1876,27 @@ pub(super) fn inactive_row(
     if cut {
         line = line.opacity(theme::OPACITY_MUTED);
     }
+    if details && !s.is_archive_pane(pane) {
+        use files::FilesHost as _;
+        let path = entry.path();
+        let level = files.open_in_place_level(&path) as f32;
+        let open = (entry.kind.is_dir() && files.can_open_in_place())
+            .then(|| files.is_open_in_place(&path));
+        let key = format!("pane/{}/files/arrow/{index}", pane.0);
+        let arrow = files::tree::arrow(
+            &path,
+            open,
+            key,
+            &p,
+            move |s: &mut AppState, path: &std::path::Path, tx: &mut Tx| {
+                activate_in_place(s, pane, tx);
+                files::FilesHost::toggle_in_place(s, path, tx);
+            },
+        );
+        line = line
+            .gap(4.0)
+            .child(row().h_full().pl(level * files::tree::ARROW).child(arrow));
+    }
     let handle = handle
         .child(inactive_entry_icon(s, files, entry, 16.0).a11y_hidden())
         .child(txt(name, TYPE_BODY, p.text_primary.ink()).truncate());

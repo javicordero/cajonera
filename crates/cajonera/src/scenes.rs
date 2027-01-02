@@ -89,6 +89,8 @@ pub const ALL: &[Scene] = &[
     ("home-search", home_search),
     ("home-split", home_split),
     ("files-light", files_light),
+    ("files-tree", |s| files_tree(s, Appearance::Dark)),
+    ("files-tree-light", |s| files_tree(s, Appearance::Light)),
     ("search-categorized", search_categorized),
     ("search-categorized-light", search_categorized_light),
     ("quick-open", quick_open),
@@ -813,6 +815,43 @@ fn preferences_shortcuts(state: &mut AppState) {
 
 fn preferences_shortcuts_light(state: &mut AppState) {
     preferences_shortcuts_with(state, Appearance::Light);
+}
+
+/// Two folders open in place, one inside the other.
+fn files_tree(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    let projects = fixture("files").join("projects");
+    let website = projects.join("website");
+    let _ = std::fs::create_dir_all(&website);
+    let _ = std::fs::write(website.join("index.html"), b"<p>");
+    let contents = [
+        (
+            projects.clone(),
+            vec![
+                entry(0, website.clone(), EntryKind::Dir, None),
+                entry(1, projects.join("readme.md"), EntryKind::File, Some(11)),
+            ],
+        ),
+        (
+            website.clone(),
+            vec![entry(
+                0,
+                website.join("index.html"),
+                EntryKind::File,
+                Some(3),
+            )],
+        ),
+    ];
+    let files = state.files_pane_mut();
+    for (folder, entries) in contents {
+        files.open_in_place(&folder);
+        for (path, open) in files.open_folders() {
+            if *path == folder {
+                open.entries.clone_from(&entries);
+            }
+        }
+    }
+    files.refresh_tree();
 }
 
 fn files_light(state: &mut AppState) {

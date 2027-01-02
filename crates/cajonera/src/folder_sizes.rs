@@ -326,7 +326,7 @@ pub fn remember(s: &mut AppState, pane: PaneId, stats: cajonera_core::DirStats) 
         let Some(files) = s.files.get(&pane) else {
             return;
         };
-        let entries = files.source_entries();
+        let entries = files.own_entries();
         if entries.len() as u64 != stats.entries {
             return;
         }

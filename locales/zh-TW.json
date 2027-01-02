@@ -814,6 +814,8 @@
   "view.empty": "此資料夾是空的",
   "view.empty.body": "將檔案拖放或貼到這裡即可加入。",
   "view.error.read": "無法讀取此資料夾：{{error}}",
+  "view.folder.collapse": "隱藏內容",
+  "view.folder.expand": "顯示內容",
   "view.error.title": "無法開啟此資料夾",
   "view.group_by_kind": "依種類分組",
   "view.hide_hidden": "不顯示隱藏檔",

@@ -814,6 +814,8 @@
   "view.empty": "Ce dossier est vide",
   "view.empty.body": "Déposez des fichiers ici ou collez-les pour les ajouter.",
   "view.error.read": "Impossible de lire ce dossier : {{error}}",
+  "view.folder.collapse": "Masquer le contenu",
+  "view.folder.expand": "Afficher le contenu",
   "view.error.title": "Impossible d’ouvrir ce dossier",
   "view.group_by_kind": "Grouper par type",
   "view.hide_hidden": "Masquer les fichiers masqués",
