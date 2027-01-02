@@ -154,9 +154,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils lld
-      - if: matrix.operation == 'test'
-        name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
       - if: runner.os == 'Linux'
         name: Use lld linker on Linux
         run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
@@ -234,7 +231,7 @@ jobs:
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark tests start
-          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo nextest run --release --locked --no-fail-fast --workspace
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked --workspace
           "$PY" .github/scripts/release_pipeline.py mark tests end
       - name: Build release binary
         if: matrix.operation == 'build'
