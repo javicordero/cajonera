@@ -2018,8 +2018,8 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
             super::sidebar_sections::rebuild_sections(s);
         }
         super::icon_overrides::cancel_dialog_image_job(s);
-        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
         s.shell.overlays.name_dialog = None;
+        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
         focus_file_view(s, tx);
         return;
     }
@@ -2071,8 +2071,8 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
             _ => unreachable!(),
         }
         super::icon_overrides::cancel_dialog_image_job(s);
-        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
         s.shell.overlays.name_dialog = None;
+        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
         focus_file_view(s, tx);
         return;
     }

@@ -626,6 +626,8 @@ pub struct AppState {
         crate::views::shell::icon_overrides::IconJobTarget,
         rune::task::Reply<Result<String, String>>,
     )>,
+    /// Deferred icon PNG file names waiting for in-flight jobs or the open dialog to finish before cleanup.
+    pub icon_cleanup_queue: Vec<String>,
     /// Whether the pending Open with submenu sets the default application.
     pub open_with_set_default: bool,
     /// Anchor (point + trigger) captured for the pending Open with submenu.

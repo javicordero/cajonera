@@ -346,34 +346,46 @@ pub(crate) fn apply_file_or_reset(s: &mut AppState, key: &str, file_name: Option
     }
 }
 
-/// Delete any candidate files in `icons/` that are not referenced by `config.toml`,
-/// the open editor dialog, or any in-flight icon normalization job.
-pub(crate) fn cleanup_unreferenced_files(s: &AppState, candidates: &[String]) {
-    if candidates.is_empty() || !s.icon_jobs.is_empty() {
+/// Delete any candidate (and previously deferred) files in `icons/` that are
+/// not referenced by `config.toml`, deferring while `icon_jobs` are in flight
+/// or while the open editor dialog is still previewing the file.
+pub(crate) fn cleanup_unreferenced_files(s: &mut AppState, candidates: &[String]) {
+    for name in candidates {
+        if !s.icon_cleanup_queue.contains(name) {
+            s.icon_cleanup_queue.push(name.clone());
+        }
+    }
+    if s.icon_cleanup_queue.is_empty() || !s.icon_jobs.is_empty() {
         return;
     }
     let Some(dir) = icons_dir(s) else {
+        s.icon_cleanup_queue.clear();
         return;
     };
-    let referenced = s
-        .config
-        .as_ref()
-        .map(|file| file.config().icon_overrides.referenced_files());
+    let queued = std::mem::take(&mut s.icon_cleanup_queue);
     let active_dialog_file = s
         .shell
         .overlays
         .name_dialog
         .as_ref()
-        .and_then(|d| d.custom_image_file.as_deref());
-    for file_name in candidates {
-        let keep = active_dialog_file == Some(file_name.as_str())
-            || referenced
-                .as_ref()
-                .is_some_and(|set| set.contains(file_name.as_str()));
-        if !keep {
-            let _ = std::fs::remove_file(dir.join(file_name));
+        .and_then(|d| d.custom_image_file.clone());
+    let mut deferred = Vec::new();
+    for file_name in queued {
+        if active_dialog_file.as_deref() == Some(file_name.as_str()) {
+            deferred.push(file_name);
+            continue;
+        }
+        let referenced = s.config.as_ref().is_some_and(|file| {
+            file.config()
+                .icon_overrides
+                .referenced_files()
+                .contains(file_name.as_str())
+        });
+        if !referenced {
+            let _ = std::fs::remove_file(dir.join(&file_name));
         }
     }
+    s.icon_cleanup_queue = deferred;
 }
 
 /// Remove the override for `key`, persist, and delete the PNG when no other
@@ -389,14 +401,7 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
     };
     match file.save() {
         Ok(()) => {
-            let still_referenced = file
-                .config()
-                .icon_overrides
-                .referenced_files()
-                .contains(removed.as_str());
-            if !still_referenced && let Some(dir) = icons_dir(s) {
-                let _ = std::fs::remove_file(dir.join(&removed));
-            }
+            cleanup_unreferenced_files(s, &[removed]);
             refresh_sidebar_icons(s);
             true
         }
