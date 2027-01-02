@@ -42,6 +42,34 @@ fn valid_remote_name(name: &str) -> bool {
         })
 }
 
+/// Validate a plain (non-URL-encoded) rclone subpath such as `Work/100% Done`.
+/// Rejects `.`, `..`, control characters, and cross-platform invalid path characters
+/// without percent-decoding `%`.
+fn validate_plain_path(raw_path: &str) -> Option<String> {
+    let mut segments = Vec::new();
+    for seg in raw_path.split('/').filter(|seg| !seg.is_empty()) {
+        if seg == "."
+            || seg == ".."
+            || seg.chars().any(|c| {
+                c.is_control() || matches!(c, '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' | ':')
+            })
+        {
+            return None;
+        }
+        segments.push(seg);
+    }
+    Some(segments.join("/"))
+}
+
+fn fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &b in bytes {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
 impl RcloneTarget {
     /// Parse an explicit `rclone://remote[/path]` URL or `remote:[path]` spec.
     /// Rejects flags (`-`), control characters, query strings, fragments, and `..` segments.
@@ -69,7 +97,7 @@ impl RcloneTarget {
         if !valid_remote_name(remote) {
             return None;
         }
-        let path = decode_path(raw_path.trim_start_matches('/'))?;
+        let path = validate_plain_path(raw_path.trim_start_matches('/'))?;
         Some(Self {
             remote: remote.to_owned(),
             path,
@@ -133,7 +161,7 @@ impl RcloneTarget {
         }
     }
 
-    /// Safe folder name under Cajonera's rclone mount base directory.
+    /// Safe, collision-free folder name under Cajonera's rclone mount base directory.
     pub fn mount_dir_name(&self) -> String {
         let raw = if self.path.is_empty() {
             self.remote.clone()
@@ -150,11 +178,13 @@ impl RcloneTarget {
                 }
             })
             .collect();
-        if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
-            "remote".to_owned()
+        let prefix = if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+            "remote"
         } else {
-            sanitized
-        }
+            sanitized.as_str()
+        };
+        let hash = fnv1a_32(self.key().as_bytes());
+        format!("{prefix}-{hash:08x}")
     }
 }
 
@@ -345,6 +375,20 @@ fn is_mounted_linux(mount_point: &Path) -> bool {
         .any(|m| m.mount_point == mount_point && m.fs_type == crate::mounts::cloud::RCLONE_FS)
 }
 
+#[cfg(target_os = "macos")]
+fn is_mounted_macos(mount_point: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(parent) = mount_point.parent() else {
+        return false;
+    };
+    let (Ok(mp_meta), Ok(parent_meta)) =
+        (std::fs::metadata(mount_point), std::fs::metadata(parent))
+    else {
+        return false;
+    };
+    mp_meta.dev() != parent_meta.dev()
+}
+
 /// Mount an [`RcloneTarget`] via `rclone mount` and wait (cancellably) until ready.
 pub fn mount(
     target: &RcloneTarget,
@@ -389,7 +433,12 @@ pub fn mount(
     #[cfg(windows)]
     {
         if mount_path.exists() {
-            let _ = std::fs::remove_dir(&mount_path);
+            std::fs::remove_dir(&mount_path).map_err(|e| {
+                NetworkError::Io(format!(
+                    "mount point {} already exists and could not be cleared: {e}",
+                    mount_path.display()
+                ))
+            })?;
         }
     }
     #[cfg(not(windows))]
@@ -455,10 +504,7 @@ pub fn mount(
             break;
         }
         #[cfg(target_os = "macos")]
-        if Instant::now() >= deadline - Duration::from_secs(11)
-            && mount_path.is_dir()
-            && std::fs::read_dir(&mount_path).is_ok()
-        {
+        if is_mounted_macos(&mount_path) {
             ready = true;
             break;
         }
@@ -571,6 +617,18 @@ pub fn unmount(mount_path: &Path) -> Result<(), NetworkError> {
     }
 }
 
+/// Unmount and stop every Cajonera-owned rclone mount (called on process exit).
+pub fn shutdown_all() {
+    let paths: Vec<PathBuf> = ACTIVE_MOUNTS
+        .lock()
+        .ok()
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    for path in paths {
+        let _ = unmount(&path);
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_first_ok(commands: &[(&str, &[&str])], mount_path: &Path) -> bool {
     for (bin, args) in commands {
@@ -614,6 +672,15 @@ mod tests {
         let d = RcloneTarget::parse("my-drive:Photos/Summer").unwrap();
         assert_eq!(d.remote(), "my-drive");
         assert_eq!(d.path(), "Photos/Summer");
+
+        // Plain `remote:path` specs keep `%` literally without URL percent-decoding.
+        let e = RcloneTarget::parse("gdrive:Reports/100% Done").unwrap();
+        assert_eq!(e.path(), "Reports/100% Done");
+
+        // Distinct remotes/paths that sanitize to the same characters still get unique mount dirs.
+        let f1 = RcloneTarget::parse("gdrive:a/b").unwrap();
+        let f2 = RcloneTarget::parse("gdrive:a_b").unwrap();
+        assert_ne!(f1.mount_dir_name(), f2.mount_dir_name());
     }
 
     #[test]

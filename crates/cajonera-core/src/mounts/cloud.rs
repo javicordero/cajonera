@@ -291,6 +291,13 @@ pub fn parse_drivefs_mount_point(raw: &str) -> Option<PathBuf> {
             (bytes[0] as char).to_ascii_uppercase()
         )));
     }
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        return Some(PathBuf::from(trimmed));
+    }
     let path = PathBuf::from(trimmed);
     path.is_absolute().then_some(path)
 }

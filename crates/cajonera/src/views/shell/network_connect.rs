@@ -822,8 +822,17 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                 {
                     cancel_connect(st);
                 }
+                let switched = st
+                    .shell
+                    .overlays
+                    .network_connect
+                    .as_ref()
+                    .is_some_and(|d| d.protocol != target);
+                if switched {
+                    cancel_discovery(st);
+                }
                 if let Some(ref mut d) = st.shell.overlays.network_connect {
-                    if d.protocol != target {
+                    if switched {
                         d.discovered.clear();
                         d.discovery_ran = false;
                         d.discovery_error = None;
