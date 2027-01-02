@@ -462,6 +462,27 @@ pub fn mount(
             }
         })?;
 
+    // Continuously drain stderr on a background thread so rclone can never stall
+    // on a full pipe buffer while mounted, keeping up to 16 KiB for error diagnostics.
+    let stderr_buf = std::sync::Arc::new(Mutex::new(Vec::<u8>::new()));
+    if let Some(mut stderr) = child.stderr.take() {
+        let buf = std::sync::Arc::clone(&stderr_buf);
+        let _ = std::thread::Builder::new()
+            .name("cajonera-rclone-stderr".into())
+            .spawn(move || {
+                use std::io::Read;
+                let mut chunk = [0u8; 4096];
+                while let Ok(n @ 1..) = stderr.read(&mut chunk) {
+                    if let Ok(mut guard) = buf.lock()
+                        && guard.len() < 16 * 1024
+                    {
+                        let take = n.min(16 * 1024 - guard.len());
+                        guard.extend_from_slice(&chunk[..take]);
+                    }
+                }
+            });
+    }
+
     let deadline = Instant::now() + Duration::from_secs(12);
     let mut ready = false;
     while Instant::now() < deadline {
@@ -472,10 +493,12 @@ pub fn mount(
         }
         match child.try_wait() {
             Ok(Some(_status)) => {
-                let output = child
-                    .wait_with_output()
-                    .map_err(|e| NetworkError::Io(e.to_string()))?;
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                // Give the stderr drainer a moment to capture the final error line.
+                std::thread::sleep(Duration::from_millis(30));
+                let stderr = stderr_buf
+                    .lock()
+                    .map(|g| String::from_utf8_lossy(&g).trim().to_owned())
+                    .unwrap_or_default();
                 let lower = stderr.to_ascii_lowercase();
                 if lower.contains("winfsp")
                     || lower.contains("fusermount")
@@ -534,6 +557,11 @@ pub fn mount(
                 remote_spec,
             },
         );
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        let _ = unmount(&mount_path);
+        return Err(NetworkError::Cancelled);
     }
 
     Ok(ConnectionOutcome {

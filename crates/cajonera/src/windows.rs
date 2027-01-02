@@ -1586,6 +1586,7 @@ pub(crate) fn quit(s: &mut AppState, _: &mut Tx) {
         // Rune can end the process before dropping the retained trees. Join the
         // single writer here so a fast last-window close cannot resurrect a sibling.
         drop(family.saver.take());
+        cajonera_core::network::rclone::shutdown_all();
         rune_updater::on_quit();
     }
 }
