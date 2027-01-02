@@ -108,6 +108,7 @@ fn main() {
         }
         rune_updater::watch_boot!(app).run();
     }
+    cajonera_core::network::rclone::shutdown_all();
     report_launch_marks();
 }
 

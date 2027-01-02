@@ -1,12 +1,12 @@
-# Network connections (SMB, WebDAV & SFTP)
+# Network & cloud connections (SMB, WebDAV, SFTP & rclone)
 
-Status: implemented for Windows and Linux (SMB, WebDAV and SFTP). A custom virtual
-filesystem remains out of scope, so SFTP relies on GVfs or SSHFS-Win. On Windows, SFTP
+Status: implemented for Windows, Linux and macOS (SMB, WebDAV, SFTP and Cloud via `rclone`). A custom virtual
+filesystem remains out of scope, so SFTP relies on GVfs or SSHFS-Win and online cloud remotes rely on `rclone mount`. On Windows, SFTP
 has not been checked yet against a real server with SSHFS-Win installed.
 
 ## Capabilities
 
-1. **Address validation (`cajonera_core::network::{SmbShare, WebDavShare, SftpTarget, NetworkTarget}`)**:
+1. **Address validation (`cajonera_core::network::{SmbShare, WebDavShare, SftpTarget, RcloneTarget, NetworkTarget}`)**:
    - **SMB**: accepts explicit UNC (`\\server\share`) and `smb://server/share`
      addresses (including URL-encoded share names and trailing separators).
    - **WebDAV**: accepts explicit `https://`, `http://`, `davs://`, and `dav://`
@@ -14,6 +14,10 @@ has not been checked yet against a real server with SSHFS-Win installed.
    - **SFTP**: accepts `sftp://[user@]server[:port][/folder]`, and `user@server` when the
      SFTP option is selected. Folders start at the server's root. The user is part of the
      connection's identity; a name in the address wins over the one in the form.
+   - **Cloud (`rclone`)**: accepts `rclone://remote[/folder]`, `remote:[folder]`, or a
+     bare `remote` name when the Cloud (`rclone`) option is selected. Lists configured
+     remotes via `rclone listremotes --long` and mounts them on demand with `rclone mount`
+     (FUSE on Linux, WinFsp on Windows, macFUSE/FUSE on macOS).
    - Rejects embedded passwords, wildcards, query strings, fragments, empty
      hosts, and `.` / `..` traversal segments without touching the network.
 2. **Manual SMB, WebDAV & SFTP connection & disconnect (`NetworkBackend`)**:

@@ -22,6 +22,8 @@ pub enum SidebarGlyph {
     Folder,
     /// A mounted device.
     Drive,
+    /// A cloud storage provider or mount.
+    Cloud,
     /// A network location.
     Network,
     /// Free Up Space (Smart Clean).
@@ -40,6 +42,7 @@ impl SidebarGlyph {
         match self {
             Self::Folder => &icons::FOLDER,
             Self::Drive => &icons::DRIVE,
+            Self::Cloud => &icons::CLOUD,
             Self::Network => &rune_settings::GLOBE,
             Self::Clean => &icons::CLEAN,
             Self::Trash => &icons::TRASH,
@@ -1590,7 +1593,7 @@ fn row_view(
             let eject_id = r.id.clone();
             let eject_mount = PathBuf::from(&r.id);
             let eject_source = r.device_source.clone();
-            let is_network_row = section_id == "network";
+            let is_network_row = section_id == "network" || section_id == "cloud";
             let action_label = if is_network_row {
                 t("network.connect.disconnect")
             } else {
@@ -1798,7 +1801,7 @@ fn row_view(
                 tx,
             );
         });
-    } else if section_id == "devices" || section_id == "network" {
+    } else if section_id == "devices" || section_id == "cloud" || section_id == "network" {
         if let Some(device_id) =
             r.id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
         {
@@ -1825,7 +1828,7 @@ fn row_view(
                 }),
                 removable: r.ejectable,
                 mounted: !r.disabled,
-                network: section_id == "network",
+                network: section_id == "network" || section_id == "cloud",
             };
             let trigger = row_key;
             line = line.on_secondary_press(move |s: &mut AppState, press, tx| {

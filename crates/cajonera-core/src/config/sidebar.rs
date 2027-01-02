@@ -27,6 +27,8 @@ pub const BOOKMARKS_SECTION_ID: &str = "bookmarks";
 /// Built-in sidebar section view id for Devices.
 pub const DEVICES_SECTION_ID: &str = "devices";
 pub const NETWORK_SECTION_ID: &str = "network";
+/// Built-in sidebar section view id for Cloud storage.
+pub const CLOUD_SECTION_ID: &str = "cloud";
 
 /// Built-in sidebar section view id for Tags.
 pub const TAGS_SECTION_ID: &str = "tags";
@@ -49,6 +51,8 @@ pub const DEFAULT_BOOKMARKS_ICON: &str = "bookmark";
 /// Default icon identifier for the Devices section.
 pub const DEFAULT_DEVICES_ICON: &str = "drive";
 pub const DEFAULT_NETWORK_ICON: &str = "globe";
+/// Default icon identifier for the Cloud section.
+pub const DEFAULT_CLOUD_ICON: &str = "cloud";
 
 /// Default icon identifier for the Tags section.
 pub const DEFAULT_TAGS_ICON: &str = "tag";
@@ -299,6 +303,9 @@ pub struct SidebarConfig {
     /// Network locations section preferences.
     #[serde(default, skip_serializing_if = "BuiltinSectionConfig::is_default")]
     pub network: BuiltinSectionConfig,
+    /// Cloud storage section preferences.
+    #[serde(default, skip_serializing_if = "BuiltinSectionConfig::is_default")]
+    pub cloud: BuiltinSectionConfig,
     /// Visibility, collapsed state, icon, and color overrides for Tags (hidden by default).
     #[serde(
         default = "BuiltinSectionConfig::default_hidden",
@@ -358,6 +365,7 @@ impl Default for SidebarConfig {
             bottom_order: None,
             bookmarks: BuiltinSectionConfig::default(),
             devices: BuiltinSectionConfig::default(),
+            cloud: BuiltinSectionConfig::default(),
             network: BuiltinSectionConfig::default(),
             tags: BuiltinSectionConfig::default_hidden(),
             recents: BuiltinSectionConfig::default_hidden(),
@@ -478,6 +486,7 @@ impl SidebarConfig {
                     .position(|entry| {
                         entry == BOOKMARKS_SECTION_ID
                             || entry == DEVICES_SECTION_ID
+                            || entry == CLOUD_SECTION_ID
                             || entry == NETWORK_SECTION_ID
                             || entry == TAGS_SECTION_ID
                             || entry == RECENTS_SECTION_ID
@@ -624,6 +633,7 @@ impl SidebarConfig {
             .collect();
         known.push(BOOKMARKS_SECTION_ID.to_owned());
         known.push(DEVICES_SECTION_ID.to_owned());
+        known.push(CLOUD_SECTION_ID.to_owned());
         known.push(NETWORK_SECTION_ID.to_owned());
         known.push(TAGS_SECTION_ID.to_owned());
         known.push(RECENTS_SECTION_ID.to_owned());
@@ -651,6 +661,7 @@ impl SidebarConfig {
             .collect();
         known.push(BOOKMARKS_SECTION_ID.to_owned());
         known.push(DEVICES_SECTION_ID.to_owned());
+        known.push(CLOUD_SECTION_ID.to_owned());
         known.push(NETWORK_SECTION_ID.to_owned());
         known.push(TAGS_SECTION_ID.to_owned());
         known.push(RECENTS_SECTION_ID.to_owned());
@@ -882,6 +893,7 @@ impl SidebarConfig {
         match view_id {
             BOOKMARKS_SECTION_ID => self.bookmarks.hidden,
             DEVICES_SECTION_ID => self.devices.hidden,
+            CLOUD_SECTION_ID => self.cloud.hidden,
             NETWORK_SECTION_ID => self.network.hidden,
             TAGS_SECTION_ID => self.tags.hidden,
             RECENTS_SECTION_ID => self.recents.hidden,
@@ -910,6 +922,13 @@ impl SidebarConfig {
                     return false;
                 }
                 self.devices.hidden = hidden;
+                true
+            }
+            CLOUD_SECTION_ID => {
+                if self.cloud.hidden == hidden {
+                    return false;
+                }
+                self.cloud.hidden = hidden;
                 true
             }
             NETWORK_SECTION_ID => {
@@ -978,6 +997,7 @@ impl SidebarConfig {
         match view_id {
             BOOKMARKS_SECTION_ID => self.bookmarks.collapsed,
             DEVICES_SECTION_ID => self.devices.collapsed,
+            CLOUD_SECTION_ID => self.cloud.collapsed,
             NETWORK_SECTION_ID => self.network.collapsed,
             TAGS_SECTION_ID => self.tags.collapsed,
             RECENTS_SECTION_ID => self.recents.collapsed,
@@ -1003,6 +1023,13 @@ impl SidebarConfig {
                     return false;
                 }
                 self.devices.collapsed = collapsed;
+                true
+            }
+            CLOUD_SECTION_ID => {
+                if self.cloud.collapsed == collapsed {
+                    return false;
+                }
+                self.cloud.collapsed = collapsed;
                 true
             }
             NETWORK_SECTION_ID => {
@@ -1042,6 +1069,10 @@ impl SidebarConfig {
             DEVICES_SECTION_ID => self
                 .devices
                 .resolved_icon(DEFAULT_DEVICES_ICON)
+                .map(str::to_owned),
+            CLOUD_SECTION_ID => self
+                .cloud
+                .resolved_icon(DEFAULT_CLOUD_ICON)
                 .map(str::to_owned),
             NETWORK_SECTION_ID => self
                 .network
@@ -1088,6 +1119,18 @@ impl SidebarConfig {
                     return false;
                 }
                 self.devices.icon = stored;
+                true
+            }
+            CLOUD_SECTION_ID => {
+                let stored = match normalized.as_deref() {
+                    None => Some(ICON_NONE_SENTINEL.to_owned()),
+                    Some(id) if id == DEFAULT_CLOUD_ICON => None,
+                    Some(id) => Some(id.to_owned()),
+                };
+                if self.cloud.icon == stored {
+                    return false;
+                }
+                self.cloud.icon = stored;
                 true
             }
             NETWORK_SECTION_ID => {
@@ -1137,6 +1180,7 @@ impl SidebarConfig {
         match view_id {
             BOOKMARKS_SECTION_ID => self.bookmarks.color.as_deref(),
             DEVICES_SECTION_ID => self.devices.color.as_deref(),
+            CLOUD_SECTION_ID => self.cloud.color.as_deref(),
             NETWORK_SECTION_ID => self.network.color.as_deref(),
             TAGS_SECTION_ID => self.tags.color.as_deref(),
             RECENTS_SECTION_ID => self.recents.color.as_deref(),
@@ -1163,6 +1207,13 @@ impl SidebarConfig {
                     return false;
                 }
                 self.devices.color = normalized;
+                true
+            }
+            CLOUD_SECTION_ID => {
+                if self.cloud.color == normalized {
+                    return false;
+                }
+                self.cloud.color = normalized;
                 true
             }
             NETWORK_SECTION_ID => {
@@ -1311,6 +1362,7 @@ impl SidebarConfig {
         self.bottom_order = None;
         self.bookmarks = BuiltinSectionConfig::default();
         self.devices = BuiltinSectionConfig::default();
+        self.cloud = BuiltinSectionConfig::default();
         self.network = BuiltinSectionConfig::default();
         self.tags = BuiltinSectionConfig::default_hidden();
         self.recents = BuiltinSectionConfig::default_hidden();
@@ -1494,6 +1546,7 @@ mod tests {
                 "custom:favorites",
                 "bookmarks",
                 "devices",
+                "cloud",
                 "network",
                 "tags",
                 "recents"
@@ -1525,6 +1578,7 @@ mod tests {
                 "custom:favorites",
                 "devices",
                 "bookmarks",
+                "cloud",
                 "network",
                 "tags",
                 "recents"
@@ -1594,7 +1648,7 @@ mod tests {
         assert!(!cfg.reorder_or_move_to_zone("unknown", false, Some(0)));
         assert!(!cfg.reorder_or_move_to_zone("unknown", true, None));
 
-        // Initial top: ["custom:favorites", "bookmarks", "devices", "network", "connect_server", "tags", "recents"]
+        // Initial top: ["custom:favorites", "bookmarks", "devices", "cloud", "network", "connect_server", "tags", "recents"]
         // Initial bottom: ["clean", "trash"]
         assert_eq!(
             cfg.effective_top_order(),
@@ -1602,6 +1656,7 @@ mod tests {
                 "custom:favorites",
                 "bookmarks",
                 "devices",
+                "cloud",
                 "network",
                 "connect_server",
                 "tags",
@@ -1626,6 +1681,7 @@ mod tests {
                 "devices",
                 "custom:favorites",
                 "bookmarks",
+                "cloud",
                 "network",
                 "connect_server",
                 "tags",
@@ -1643,6 +1699,7 @@ mod tests {
                 "custom:favorites",
                 "bookmarks",
                 "devices",
+                "cloud",
                 "network",
                 "connect_server",
                 "tags",
@@ -1678,6 +1735,7 @@ mod tests {
                 "clean",
                 "bookmarks",
                 "devices",
+                "cloud",
                 "network",
                 "connect_server"
             ]
@@ -1693,6 +1751,7 @@ mod tests {
                 "clean",
                 "bookmarks",
                 "devices",
+                "cloud",
                 "network",
                 "connect_server",
                 "tags"

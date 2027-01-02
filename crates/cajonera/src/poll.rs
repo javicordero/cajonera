@@ -1887,10 +1887,25 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
     crate::views::shell::network_connect::refresh_saved_connections(state);
     let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
     let show_hidden_devices = sidebar_cfg.is_some_and(|cfg| cfg.show_hidden_devices);
-    let mut rows: Vec<(bool, SidebarRowView)> = volumes
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RowBucket {
+        Device,
+        Cloud,
+        Network,
+    }
+    let mut rows: Vec<(RowBucket, SidebarRowView)> = volumes
         .iter()
         .filter_map(|volume| {
-            let network = cajonera_core::mounts::network::is_network(volume);
+            let cloud = cajonera_core::mounts::cloud::is_cloud(volume);
+            let network = !cloud && cajonera_core::mounts::network::is_network(volume);
+            let bucket = if cloud {
+                RowBucket::Cloud
+            } else if network {
+                RowBucket::Network
+            } else {
+                RowBucket::Device
+            };
+            let remote = cloud || network;
             if network
                 && state.kdeconnect_devices.iter().any(|device| {
                     device.has_sftp
@@ -1899,7 +1914,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             {
                 return None;
             }
-            let icon_key = if network {
+            let icon_key = if remote {
                 cajonera_core::mounts::network::preference_key(&volume.mount_point)
             } else {
                 crate::views::shell::icon_overrides::device_icon_key(
@@ -1911,7 +1926,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             if is_hidden && !show_hidden_devices {
                 return None;
             }
-            let capacity_ratio = match (network, volume.free_bytes, volume.total_bytes) {
+            let capacity_ratio = match (remote, volume.free_bytes, volume.total_bytes) {
                 (false, Some(free), Some(total)) if total > 0 => {
                     let used = total.saturating_sub(free) as f32 / total as f32;
                     Some(used.clamp(0.0, 1.0))
@@ -1921,20 +1936,25 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             let custom_icon =
                 crate::views::shell::icon_overrides::load_override_pixels(state, &icon_key)
                     .map(crate::views::sidebar::RowIcon);
-            let saved_label = if network {
+            let saved_label = if remote {
                 state.network_label_for(&volume.mount_point)
             } else {
                 None
             };
-            let disconnectable = network
-                && (cajonera_core::mounts::network::is_disconnectable(volume)
-                    || state
-                        .network_runtime
-                        .owned_connections
-                        .values()
-                        .any(|path| path == &volume.mount_point));
+            let owned = state
+                .network_runtime
+                .owned_connections
+                .values()
+                .any(|path| path == &volume.mount_point);
+            let disconnectable = if cloud {
+                cajonera_core::mounts::cloud::is_disconnectable(volume) || owned
+            } else if network {
+                cajonera_core::mounts::network::is_disconnectable(volume) || owned
+            } else {
+                false
+            };
             Some((
-                network,
+                bucket,
                 SidebarRowView {
                     id: volume.mount_point.display().to_string(),
                     label: saved_label.unwrap_or_else(|| {
@@ -1944,12 +1964,12 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                             volume.label.clone()
                         }
                     }),
-                    glyph: if network {
-                        SidebarGlyph::Network
-                    } else {
-                        SidebarGlyph::Drive
+                    glyph: match bucket {
+                        RowBucket::Cloud => SidebarGlyph::Cloud,
+                        RowBucket::Network => SidebarGlyph::Network,
+                        RowBucket::Device => SidebarGlyph::Drive,
                     },
-                    ejectable: if network {
+                    ejectable: if remote {
                         disconnectable
                     } else {
                         volume.removable
@@ -1960,12 +1980,12 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                         == Some(cajonera_core::mounts::network::PENDING)
                     {
                         Some(i18n::t("nav.network.inactive"))
-                    } else if network {
+                    } else if remote {
                         None
                     } else {
                         volume.free_bytes.map(i18n::size)
                     },
-                    tooltip: if network {
+                    tooltip: if remote {
                         None
                     } else {
                         format_volume_tooltip(volume)
@@ -1974,7 +1994,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                     icon_key: Some(icon_key),
                     device_source: volume.source.clone(),
                     capacity_ratio,
-                    health_status: if network {
+                    health_status: if remote {
                         None
                     } else {
                         volume.health.as_ref().and_then(|h| h.status)
@@ -1985,21 +2005,20 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             ))
         })
         .collect();
+    let mut cloud_rows = Vec::new();
     let mut network_rows = Vec::new();
     let mut device_rows = Vec::new();
-    for (network, row) in rows.drain(..) {
-        if network {
-            network_rows.push(row);
-        } else {
-            device_rows.push(row);
+    for (bucket, row) in rows.drain(..) {
+        match bucket {
+            RowBucket::Cloud => cloud_rows.push(row),
+            RowBucket::Network => network_rows.push(row),
+            RowBucket::Device => device_rows.push(row),
         }
     }
     device_rows.extend(crate::views::shell::kdeconnect::sidebar_rows(state));
-    state
-        .shell
-        .sidebar
-        .sections
-        .retain(|section| section.id != "devices" && section.id != "network");
+    state.shell.sidebar.sections.retain(|section| {
+        section.id != "devices" && section.id != "cloud" && section.id != "network"
+    });
     if !device_rows.is_empty() {
         let icon = crate::views::shell::sidebar_sections::resolved_view_icon(state, "devices");
         let color = crate::views::shell::sidebar_sections::section_color(state, "devices");
@@ -2016,6 +2035,18 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             rows: device_rows,
         });
     }
+    if !cloud_rows.is_empty() {
+        state.shell.sidebar.sections.push(SidebarSectionView {
+            id: "cloud".to_owned(),
+            title: i18n::t("nav.sidebar.cloud"),
+            icon: crate::views::shell::sidebar_sections::resolved_view_icon(state, "cloud"),
+            custom_icon: None,
+            color: crate::views::shell::sidebar_sections::section_color(state, "cloud"),
+            hidden: crate::views::shell::sidebar_sections::is_view_hidden(state, "cloud"),
+            collapsed: crate::views::shell::sidebar_sections::is_view_collapsed(state, "cloud"),
+            rows: cloud_rows,
+        });
+    }
     if !network_rows.is_empty() {
         state.shell.sidebar.sections.push(SidebarSectionView {
             id: "network".to_owned(),
@@ -2030,7 +2061,9 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
     }
     crate::views::shell::sidebar_sections::apply_section_order(state);
     if let Some(volume) = volumes.iter().find(|volume| {
-        !cajonera_core::mounts::network::is_network(volume) && volume.total_bytes.is_some()
+        !cajonera_core::mounts::network::is_network(volume)
+            && !cajonera_core::mounts::cloud::is_cloud(volume)
+            && volume.total_bytes.is_some()
     }) && let (Some(free), Some(total)) = (volume.free_bytes, volume.total_bytes)
     {
         state.shell.sidebar.capacity = Some(CapacityHint { free, total });
@@ -3104,6 +3137,68 @@ mod tests {
             section.rows[1].icon_key.as_deref(),
             Some("mount:/run/media/me/TMP")
         );
+    }
+
+    #[test]
+    fn cloud_rows_are_separate_and_disconnectable_when_mounted() {
+        let local = cajonera_core::Volume {
+            id: "/".into(),
+            label: "Local".into(),
+            mount_point: "/".into(),
+            fs_type: Some("ext4".into()),
+            total_bytes: Some(100),
+            free_bytes: Some(50),
+            removable: false,
+            uuid: None,
+            source: None,
+            health: None,
+        };
+        let provider = cajonera_core::Volume {
+            id: "/cloud/gdrive".into(),
+            label: "Google Drive".into(),
+            mount_point: "/cloud/gdrive".into(),
+            fs_type: Some(cajonera_core::mounts::cloud::CLOUD_PROVIDER.into()),
+            total_bytes: None,
+            free_bytes: None,
+            removable: false,
+            uuid: None,
+            source: None,
+            health: None,
+        };
+        let mounted = cajonera_core::Volume {
+            id: "/mnt/rclone-gdrive".into(),
+            label: "gdrive".into(),
+            mount_point: "/mnt/rclone-gdrive".into(),
+            fs_type: Some(cajonera_core::mounts::cloud::RCLONE_FS.into()),
+            total_bytes: None,
+            free_bytes: None,
+            removable: false,
+            uuid: None,
+            source: Some("gdrive:".into()),
+            health: None,
+        };
+        let mut state = AppState {
+            config: Some(ConfigFile::from_source(
+                std::env::temp_dir().join("cloud-ui-config.toml"),
+                "",
+            )),
+            ..AppState::default()
+        };
+        apply_volumes(&mut state, &[local, provider, mounted]);
+        let section = state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "cloud")
+            .expect("cloud section must exist");
+        assert_eq!(section.rows.len(), 2);
+        assert_eq!(section.rows[0].label, "Google Drive");
+        assert_eq!(section.rows[0].glyph, SidebarGlyph::Cloud);
+        assert!(!section.rows[0].ejectable);
+        assert_eq!(section.rows[1].label, "gdrive");
+        assert_eq!(section.rows[1].glyph, SidebarGlyph::Cloud);
+        assert!(section.rows[1].ejectable);
     }
     #[test]
     fn network_rows_are_separate_and_honor_visibility_preferences() {

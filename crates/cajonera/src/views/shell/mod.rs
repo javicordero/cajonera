@@ -863,6 +863,7 @@ impl ShellView {
         for section in &mut self.sidebar.sections {
             match section.id.as_str() {
                 "devices" => section.title = t("nav.sidebar.devices"),
+                "cloud" => section.title = t("nav.sidebar.cloud"),
                 "network" => section.title = t("nav.sidebar.network"),
                 "bookmarks" => {
                     section.title = t("nav.sidebar.bookmarks");

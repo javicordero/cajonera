@@ -1530,5 +1530,13 @@
   "sidebar.custom_image": "本機圖片",
   "sidebar.custom_image_active": "本機圖片",
   "sidebar.choose_image": "選擇圖片…",
-  "sidebar.reset_image": "重設"
+  "sidebar.reset_image": "重設",
+  "nav.sidebar.cloud": "雲端",
+  "network.connect.address_rclone": "遠端",
+  "network.connect.address_rclone_placeholder": "gdrive: 或 gdrive:資料夾",
+  "network.connect.invalid_rclone": "請輸入有效的 rclone 遠端名稱，例如 gdrive: 或 gdrive:資料夾。",
+  "network.connect.rclone_note": "掛載在 rclone 中設定的雲端空間（Google Drive、OneDrive、Dropbox 等）。需要 rclone 與 FUSE（Windows 上需要 WinFsp）。",
+  "network.connect.rclone_discovery_title": "已設定的 rclone 遠端",
+  "network.connect.rclone_discover": "列出遠端",
+  "network.connect.rclone_discover_empty": "尚未設定任何 rclone 遠端。請先執行 `rclone config`。"
 }

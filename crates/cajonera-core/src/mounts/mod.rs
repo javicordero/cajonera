@@ -8,6 +8,7 @@
 //! udisks2 integration (signals, unmount, eject) lives in [`udisks2`] and is only
 //! compiled on Linux; the stubs here return [`MountError::UdisksUnavailable`].
 
+pub mod cloud;
 pub mod mountinfo;
 pub mod network;
 mod place;
@@ -162,6 +163,8 @@ pub fn snapshot() -> Vec<Volume> {
             }
             fill_missing_capacity(&mut volumes, &mounts);
             volumes.extend(network::discover_linux(&mounts));
+            cloud::append_cloud(&mut volumes, cloud::discover_linux(&mounts));
+            cloud::append_cloud(&mut volumes, crate::network::rclone::active_mounts());
             volumes
         }
     }
@@ -169,11 +172,16 @@ pub fn snapshot() -> Vec<Volume> {
     {
         let mut volumes = windows_local_snapshot();
         network::append_network(&mut volumes, &windows_network_snapshot());
+        cloud::append_cloud(&mut volumes, cloud::discover_windows());
+        cloud::append_cloud(&mut volumes, crate::network::rclone::active_mounts());
         volumes
     }
     #[cfg(target_os = "macos")]
     {
-        mac_volumes(&disks)
+        let mut volumes = mac_volumes(&disks);
+        cloud::append_cloud(&mut volumes, cloud::discover_macos());
+        cloud::append_cloud(&mut volumes, crate::network::rclone::active_mounts());
+        volumes
     }
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
