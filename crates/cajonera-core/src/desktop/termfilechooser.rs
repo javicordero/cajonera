@@ -123,16 +123,19 @@ fn resolve_program(
     if let Some(image) = appimage.filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(image));
     }
-    // Wrapped installs (such as Nix's makeWrapper) run a hidden binary whose
-    // current_exe() bypasses the wrapper's runtime environment.
-    if let Some(exe) = wrapper
+    // Wrapped installs (such as Nix's makeWrapper) run a hidden sibling binary
+    // whose current_exe() bypasses the wrapper's runtime environment. Require
+    // the wrapper to sit in the same directory as current_exe so an inherited
+    // CAJONERA_EXE never redirects an unrelated build launched from a child shell.
+    let exe = current_exe()?;
+    if let Some(wrapper) = wrapper
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
+        .filter(|path| path.is_absolute() && path.is_file() && path.parent() == exe.parent())
     {
-        return Ok(exe);
+        return Ok(wrapper);
     }
-    current_exe()
+    Ok(exe)
 }
 
 #[cfg(target_os = "linux")]
@@ -742,5 +745,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(resolved, fallback);
+
+        let other_dir = tempfile::tempdir().unwrap();
+        let other_build = other_dir.path().join("cajonera");
+        let resolved =
+            resolve_program(None, Some(wrapper.as_os_str()), || Ok(other_build.clone())).unwrap();
+        assert_eq!(resolved, other_build);
     }
 }
