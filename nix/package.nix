@@ -59,7 +59,7 @@ rustPlatform.buildRustPackage {
   cargoLock = {
     lockFile = src + "/Cargo.lock";
     outputHashes = {
-      "rune-0.0.1" = "sha256-5PSNtUE43NDUXPLe9Okt79xkM4rMPp8IenN+9Dm7/sA=";
+      "rune-0.0.1" = "sha256-VNVMgDMUkyogtntFsBrC8gwOe/v4WAhG2ArRzWlA23E=";
     };
   };
 

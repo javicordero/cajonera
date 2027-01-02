@@ -5450,6 +5450,33 @@ mod tests {
         });
     }
 
+    /// On Wayland the files offered to other apps are read once the drag has started, when
+    /// the listing already hides them.
+    #[test]
+    fn a_started_drag_still_carries_every_selected_file() {
+        on_big_stack(|| {
+            let tree = TempTree::new("drag-out-selection");
+            let paths = ["a.txt", "b.txt"].map(|name| tree.path().join(name));
+            for path in &paths {
+                std::fs::write(path, b"hello").unwrap();
+            }
+            let entries = vec![entry(0, paths[0].clone()), entry(1, paths[1].clone())];
+            let mut rt = runtime_with(drag_state(tree.path(), entries));
+            rt.update(|s, _| {
+                let selection = &mut s.files_pane_mut().files_mut().selection;
+                selection.set_paths(paths.iter().cloned(), false);
+            });
+            let _ = rt.frame(0.016);
+            start_drag_from(&mut rt, &format!("handle/{}", paths[0].display()));
+            let _ = rt.frame(0.016);
+
+            let files = rt.state.files_pane().unwrap();
+            assert!(files.entries().is_empty(), "the rows are lifted out");
+            let payload = crate::views::files::FilesHost::file_drag_payload;
+            assert_eq!(payload(&rt.state, &paths[0]).unwrap().sources, paths);
+        });
+    }
+
     #[test]
     fn dragging_a_file_onto_a_favorite_moves_it_into_that_folder() {
         on_big_stack(|| {

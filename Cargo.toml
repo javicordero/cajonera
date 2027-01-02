@@ -14,7 +14,7 @@ license = "MIT"
 
 [workspace.dependencies]
 # The UI framework: one git URL and one rev everywhere.
-rune = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1", default-features = false }
 
 # Local crates.
 cajonera-core = { path = "crates/cajonera-core" }
@@ -22,7 +22,7 @@ cajonera-mmap = { path = "crates/cajonera-mmap" }
 cajonera-winshare = { path = "crates/cajonera-winshare" }
 
 # Code colours, part of Rune: its lexers are compiled code, so a file costs nothing until it is shown.
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1" }
 
 # Third-party versions are declared here once;
 # members opt in with "dep.workspace = true" (also from target-specific sections).
