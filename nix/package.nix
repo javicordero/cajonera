@@ -4,8 +4,10 @@
   rustPlatform,
   pkg-config,
   makeWrapper,
+  perl,
   aws-lc,
   openssl,
+  sqlcipher,
   wayland,
   libxkbcommon,
   libGL,
@@ -75,11 +77,13 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     makeWrapper
+    perl
   ];
 
   buildInputs = runtimeLibs ++ [
     aws-lc
     openssl
+    sqlcipher
   ];
 
   postInstall = ''
