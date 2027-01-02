@@ -146,12 +146,11 @@ pub(crate) fn open_change_icon(s: &AppState, key: String) {
 }
 
 /// Cancel any in-flight image normalization job targeting the open `NameDialog`.
+/// The worker reply stays in `s.icon_jobs` so `poll_icon_job` cleans up its
+/// unreferenced PNG once it completes.
 pub(crate) fn cancel_dialog_image_job(s: &mut AppState) {
     if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
         dialog.pending_image_token = None;
-    }
-    if matches!(s.icon_job, Some((IconJobTarget::NameDialog(_), _))) {
-        s.icon_job = None;
     }
 }
 
@@ -162,9 +161,6 @@ pub(crate) fn open_pick_dialog_image(s: &mut AppState) {
         dialog.pending_image_token = Some(token);
     } else {
         return;
-    }
-    if matches!(s.icon_job, Some((IconJobTarget::NameDialog(_), _))) {
-        s.icon_job = None;
     }
     let ask = Ask {
         wanted: Wanted::ICON,
@@ -195,7 +191,7 @@ fn start_icon_job(s: &mut AppState, target: IconJobTarget, source: PathBuf) {
     match rune::task::spawn_reply("icon-normalize", s.wake.clone(), move || {
         normalize_icon(&source, &dir)
     }) {
-        Ok(task) => s.icon_job = Some((target, task)),
+        Ok(task) => s.icon_jobs.push((target, task)),
         Err(error) => {
             let message = error.to_string();
             s.push_toast(ToastLevel::Error, message);
@@ -227,49 +223,61 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Poll the normalization worker; on success persist the mapping (rolling
+/// Poll normalization workers; on success persist direct mappings (rolling
 /// back on save failure, like favorites) and rebuild the sidebar icons, or
-/// stage the preview into the open editor dialog.
-/// On failure report and leave the config untouched.
+/// stage the preview into the matching open editor dialog. Stale dialog
+/// completions clean up their unreferenced PNG files.
 pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
-    let Some((target, mut task)) = s.icon_job.take() else {
+    if s.icon_jobs.is_empty() {
         return false;
-    };
-    let Some(result) = task.take() else {
-        s.icon_job = Some((target, task));
+    }
+    let mut pending = Vec::new();
+    let mut finished = Vec::new();
+    for (target, mut task) in std::mem::take(&mut s.icon_jobs) {
+        if let Some(result) = task.take() {
+            finished.push((target, result));
+        } else {
+            pending.push((target, task));
+        }
+    }
+    s.icon_jobs = pending;
+    if finished.is_empty() {
         return false;
-    };
-    match result.unwrap_or_else(|e| Err(e.to_string())) {
-        Ok(file_name) => match target {
-            IconJobTarget::Direct(key) => {
-                apply_icon(s, &key, file_name);
-            }
-            IconJobTarget::NameDialog(token) => {
-                let matches_dialog = s
-                    .shell
-                    .overlays
-                    .name_dialog
-                    .as_ref()
-                    .is_some_and(|d| d.pending_image_token == Some(token));
-                if matches_dialog {
-                    let pixels = load_file_pixels(s, &file_name);
-                    if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
-                        dialog.pending_image_token = None;
-                        if !dialog.staged_images.contains(&file_name) {
-                            dialog.staged_images.push(file_name.clone());
-                        }
-                        dialog.custom_image_file = Some(file_name);
-                        dialog.custom_image_preview = pixels.map(crate::views::sidebar::RowIcon);
-                    }
-                } else {
-                    cleanup_unreferenced_files(s, &[file_name]);
+    }
+    for (target, result) in finished {
+        match result.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(file_name) => match target {
+                IconJobTarget::Direct(key) => {
+                    apply_icon(s, &key, file_name);
                 }
-            }
-        },
-        Err(error) => s.push_toast(
-            ToastLevel::Error,
-            format!("{}: {error}", t("ops.icon_invalid")),
-        ),
+                IconJobTarget::NameDialog(token) => {
+                    let matches_dialog = s
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .is_some_and(|d| d.pending_image_token == Some(token));
+                    if matches_dialog {
+                        let pixels = load_file_pixels(s, &file_name);
+                        if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                            dialog.pending_image_token = None;
+                            if !dialog.staged_images.contains(&file_name) {
+                                dialog.staged_images.push(file_name.clone());
+                            }
+                            dialog.custom_image_file = Some(file_name);
+                            dialog.custom_image_preview =
+                                pixels.map(crate::views::sidebar::RowIcon);
+                        }
+                    } else {
+                        cleanup_unreferenced_files(s, &[file_name]);
+                    }
+                }
+            },
+            Err(error) => s.push_toast(
+                ToastLevel::Error,
+                format!("{}: {error}", t("ops.icon_invalid")),
+            ),
+        }
     }
     true
 }

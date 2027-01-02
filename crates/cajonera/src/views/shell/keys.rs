@@ -1043,6 +1043,7 @@ fn needs_disk(cmd: MenuCmd) -> bool {
             | MenuCmd::OpenWith
             | MenuCmd::SetDefaultApp
             | MenuCmd::FindDuplicates
+            | MenuCmd::EditFolder
             | MenuCmd::CustomizeFolder
             | MenuCmd::Properties
             | MenuCmd::CompressMenu
@@ -1980,6 +1981,8 @@ pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
 }
 
 pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
+    // Apply any already-finished dialog image normalization before reading the dialog state.
+    super::icon_overrides::poll_icon_job(s);
     let Some(dialog) = s.shell.overlays.name_dialog.clone() else {
         return;
     };
