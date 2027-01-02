@@ -217,7 +217,10 @@ fn sort_items(trash: &mut Trash) {
             | cajonera_core::SortBy::Accessed
             | cajonera_core::SortBy::Permissions
             | cajonera_core::SortBy::Owner
-            | cajonera_core::SortBy::Group => cmp_name(a, b),
+            | cajonera_core::SortBy::Group => {
+                let ord = cmp_name(a, b);
+                if reverse { ord.reverse() } else { ord }
+            }
         };
         ord.then_with(|| cmp_name(a, b))
             .then_with(|| a.item.id.cmp(&b.item.id))
