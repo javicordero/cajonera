@@ -283,6 +283,12 @@ Each pane shows one of:
   - Clicking an entry in another column makes that column's folder current with the entry selected. Double-click opens it; right-click selects it and opens its menu.
   - `Left` goes to the parent folder, with the folder just left selected; `Right` enters the selected folder.
   - Side columns are read off the UI thread. They are not watched for changes: they are checked again when the current folder is listed again.
+- **Folders open in place (Details)**: the arrow before a folder shows its contents below it, indented, without leaving the current folder. Folders inside it have their own arrow.
+  - `Right` opens the folder under the cursor, then goes to its first entry. `Left` closes it, or goes from an entry to the folder that holds it. Closing a folder also closes the ones inside. The rows take their new places at once, without animation.
+  - The rows work like any other: selection, menus, drag and drop, rename and preview. Each folder is sorted on its own, in the order of the pane. New items and a paste still go to the folder the pane shows.
+  - With a folder and something inside it selected, operations act on the folder only, which already takes the rest along.
+  - Open folders are read off the UI thread. They are not watched for changes: they are read again when the current folder is listed again, which includes a refresh and the end of an operation. One that cannot be read closes, with a message.
+  - A filter shows the plain folder until it is cleared, and so do the other views. The open folders are forgotten when the pane shows another folder, and there are no arrows inside an archive.
 - **Tags** show as color dots at the end of the name in Details, List and Columns and in the corner of the icon, four at most and the rest counted. With **Show tag names on files** (`appearance.tag_names`), rows show up to three pills with the color and the name. The file name goes first: in a narrow row the pills shorten down to their dot. Icons show the name of the first tag and the dots of the others, or only dots below 92 px wide. The list of a tag follows the same option. Photos shows no tags.
 - Column widths (Details) are resizable by dragging the header edge and persist globally. Sorting by clicking a column header; the active column shows an arrow.
 - Rows/cells truncate with an ellipsis; tooltips show the full name. Long names in Icons view wrap to two lines then ellipsize.
@@ -1217,7 +1223,6 @@ Explicitly **not** in v1:
 - Changing an existing archive. Reading, extracting and creating archives is §4.23.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
-- Tree view in the file pane.
 - Batch rename.
 - Custom actions, plugins, scripting.
 - Built-in text editor or document viewer beyond the preview panel.

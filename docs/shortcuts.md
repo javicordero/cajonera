@@ -120,6 +120,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
 |---|---|---|---|---|---|
 | Open | `Enter` | double-click | `Enter` / `o` | fixed | Folders navigate; files open with the default app. |
+| Show or hide the contents of a folder | `→` / `←` | arrow before the folder | — | fixed | Details only. `→` on an open folder goes to its first entry; `←` inside one goes back to it. |
 | Open in new tab | `Ctrl+Enter` | middle-click folder | `O` | v1 | Folders only. |
 | Open with… | `Ctrl+O` | context menu | — | v1 | Single file. |
 | Properties | `Alt+Enter` | context menu | `gp` | v1 | |

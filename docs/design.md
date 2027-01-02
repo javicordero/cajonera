@@ -802,7 +802,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 ## 5.7 File rows
 
 **List row** (single line): 22/26/30 high, padding 0 10, icon 20, gap 8, name 13/18 flex, meta 12/16 `text.muted` right (size · modified), separators none.
-**Details row**: 24/28/32 high, cell padding 0 10, icon 20, name 13/18, other cells 12/16 mono for size/date, `text.secondary`.
+**Details row**: 24/28/32 high, cell padding 0 10, icon 20, name 13/18, other cells 12/16 mono for size/date, `text.secondary`. Before the icon, a slot of 16 holds the arrow of a folder (chevron 10, `text.muted`, hover `surface.active`), and each level of folders open in place moves it 16 to the right. Files keep the slot empty, so icons stay aligned.
 **Tags** at the end of the name: dots of 8 in the tag color. With names on, pills up to 18 high and 120 wide, the tag color at 14% with a 1px border at 40%, dot 8 and name 11/14 500 `text.primary`. They shrink before the file name does, down to 18 wide, which is the dot. In Icons, the corner badge (`surface.overlay` at 85%) gets the name of the first tag.
 
 | State | Spec |
