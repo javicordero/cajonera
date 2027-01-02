@@ -39,6 +39,9 @@ pub enum FsError {
     /// An archive needs a password, or the one given did not open it.
     #[error("password required: {path}")]
     PasswordRequired { path: PathBuf },
+    /// The place is in a locked Secret Folder, which only encryption writes to.
+    #[error("Secret Folders are read-only: {path}")]
+    SecretFolder { path: PathBuf },
     #[error("{}", format_io_error(path, source))]
     Io {
         path: PathBuf,
@@ -70,6 +73,7 @@ impl Clone for FsError {
                 device: device.clone(),
             },
             FsError::PasswordRequired { path } => FsError::PasswordRequired { path: path.clone() },
+            FsError::SecretFolder { path } => FsError::SecretFolder { path: path.clone() },
             FsError::Io { path, source } => FsError::Io {
                 path: path.clone(),
                 source: std::io::Error::new(source.kind(), source.to_string()),
@@ -448,6 +452,37 @@ pub struct Toast {
     pub message: String,
 }
 
+/// An application chosen in a Secret Folder's Open With chooser.
+/// Carries only public identifiers (desktop id + MIME essence);
+/// never paths to key material or passphrases.
+#[derive(Clone, Debug)]
+pub struct SecretAppChoice {
+    pub desktop_id: String,
+    pub mime: String,
+    /// Also record it as the MIME type's default (mimeapps.list).
+    pub set_default: bool,
+}
+
+/// A Secret Folder passphrase in transit. The `Debug` output is
+/// redacted so the secret can never leak into logs or diagnostics
+/// through the derived `Debug` on [`Command`], and the buffer is
+/// zeroized when dropped.
+#[derive(Clone)]
+pub struct SecretPassword(pub String);
+
+impl Drop for SecretPassword {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
+
+impl std::fmt::Debug for SecretPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretPassword([REDACTED])")
+    }
+}
+
 /// UI to core: every request is tagged so late results can be recognised and dropped.
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -462,6 +497,64 @@ pub enum Command {
         archive: PathBuf,
         inner: PathBuf,
         generation: Generation,
+    },
+    /// List one original-name directory of a decrypted Secret Folder
+    /// (`inner` empty = vault root). Requires a session for `pane`.
+    ListSecret {
+        pane: PaneId,
+        root: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+    },
+    /// Unlock the Secret Folder at `root` into `pane`'s own session
+    /// and confirm against the metadata database that it is a vault.
+    SecretUnlock {
+        pane: PaneId,
+        root: PathBuf,
+        password: SecretPassword,
+    },
+    /// End `pane`'s Secret Folder session and delete its cache.
+    SecretLock {
+        pane: PaneId,
+    },
+    /// First-time Cajonera encryption setup at the default key path.
+    SecretSetup {
+        password: SecretPassword,
+    },
+    /// Decrypt one vault file into the pane session's protected cache
+    /// (integrity-verified) and, unless `preview`, open it externally:
+    /// with the desktop default app, or with `app` when a specific
+    /// application was chosen (Open With). The encrypted source path
+    /// is never handed to an external application.
+    SecretOpenEntry {
+        pane: PaneId,
+        root: PathBuf,
+        original: PathBuf,
+        preview: bool,
+        app: Option<SecretAppChoice>,
+        config_home: Option<PathBuf>,
+    },
+    /// Permanently encrypt `path` in place under a fresh unlock.
+    SecretEncrypt {
+        op: OpId,
+        path: PathBuf,
+        password: SecretPassword,
+    },
+    /// Recursive original-name search inside an unlocked Secret
+    /// Folder (results carry synthetic vault paths, never disk paths
+    /// of plaintext, and never enter the global index).
+    SecretSearch {
+        id: SearchId,
+        pane: PaneId,
+        root: PathBuf,
+        query: String,
+        generation: Generation,
+    },
+    /// Permanently decrypt `path`; live sessions on the vault lock first.
+    SecretDecrypt {
+        op: OpId,
+        path: PathBuf,
+        password: SecretPassword,
     },
     /// Watch (or stop watching, with an empty `path`) the directory a pane shows.
     /// Does not cancel or release an active listing.
@@ -727,6 +820,58 @@ pub enum UiEvent {
     /// It stopped waiting and goes on.
     OpResumed(OpId),
     OpFinished(OpOutcome),
+    /// A pane's Secret Folder unlock succeeded; its session is live.
+    SecretUnlocked {
+        pane: PaneId,
+    },
+    /// Unlock failed (wrong passphrase or not a vault).
+    SecretUnlockFailed {
+        pane: PaneId,
+        message: String,
+    },
+    /// A pane's Secret Folder session ended (lock, close, decrypt).
+    SecretLocked {
+        pane: PaneId,
+        root: PathBuf,
+    },
+    /// First-time setup finished. `ok` distinguishes success text.
+    SecretSetupDone {
+        ok: bool,
+        message: String,
+    },
+    /// A vault file was decrypted into the protected cache.
+    SecretEntryReady {
+        pane: PaneId,
+        path: PathBuf,
+        original: PathBuf,
+        preview: bool,
+    },
+    /// Cache decryption or external opening failed.
+    SecretEntryFailed {
+        pane: PaneId,
+        message: String,
+    },
+    /// Progress of a Secret Folder encrypt/decrypt operation.
+    SecretOpProgress {
+        op: OpId,
+        current: u64,
+        total: u64,
+        path: PathBuf,
+    },
+    /// A vault was permanently decrypted; panes locked for it should
+    /// refresh as ordinary folders.
+    SecretVaultDecrypted {
+        root: PathBuf,
+    },
+    /// A Secret Folder encrypt/decrypt operation ended. Partial
+    /// success is reported as failure with the failed-file count.
+    SecretOpFinished {
+        op: OpId,
+        path: PathBuf,
+        encrypt: bool,
+        success: bool,
+        message: String,
+    },
     /// A clipboard image (or similar generated file) was saved at `path` by operation `id`.
     /// Sent immediately before [`Self::OpFinished`].
     ClipboardImageSaved {

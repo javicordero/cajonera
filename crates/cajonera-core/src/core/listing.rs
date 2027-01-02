@@ -46,6 +46,13 @@ enum ListingJob {
         inner: PathBuf,
         generation: Generation,
     },
+    ListSecret {
+        pane: PaneId,
+        root: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+        session: Arc<Mutex<crate::secret::SecretInner>>,
+    },
     Sort {
         pane: PaneId,
         generation: Generation,
@@ -133,6 +140,35 @@ impl ListingPool {
         );
     }
 
+    /// Start a new virtual Secret Folder listing generation for `pane`.
+    pub(crate) fn list_secret(
+        &self,
+        shared: &Shared,
+        pane: PaneId,
+        root: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+        session: Arc<Mutex<crate::secret::SecretInner>>,
+    ) {
+        {
+            let mut slots = self.slots.lock();
+            let slot = slots.entry(pane).or_default();
+            slot.generation = generation;
+            slot.entries = Arc::default();
+            let _ = slot.guard.begin(generation);
+        }
+        self.enqueue(
+            shared,
+            ListingJob::ListSecret {
+                pane,
+                root,
+                inner,
+                generation,
+                session,
+            },
+        );
+    }
+
     /// Drop a pane's listing state (its buffer and cancellation token). Queued jobs for
     /// the pane exit immediately because their generation no longer matches.
     pub(crate) fn release(&self, pane: PaneId) {
@@ -197,6 +233,13 @@ fn listing_worker(
                 inner,
                 generation,
             } => run_archive_listing(&shared, &slots, pane, archive, inner, generation),
+            ListingJob::ListSecret {
+                pane,
+                root,
+                inner,
+                generation,
+                session,
+            } => run_secret_listing(&shared, &slots, pane, root, inner, generation, session),
             ListingJob::Sort {
                 pane,
                 generation,
@@ -434,6 +477,108 @@ fn run_archive_listing(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_secret_listing(
+    shared: &Arc<Shared>,
+    slots: &Arc<Mutex<HashMap<PaneId, ListingSlot>>>,
+    pane: PaneId,
+    root: PathBuf,
+    inner: PathBuf,
+    generation: Generation,
+    session: Arc<Mutex<crate::secret::SecretInner>>,
+) {
+    let task = {
+        let mut slots = slots.lock();
+        let Some(slot) = slots.get_mut(&pane) else {
+            return;
+        };
+        if slot.generation != generation {
+            return;
+        }
+        slot.guard.begin(generation)
+    };
+    if !task.is_current() {
+        return;
+    }
+    let fail = |shared: &Arc<Shared>, message: String| {
+        if task.is_current() && !shared.cancelled() {
+            shared.send(UiEvent::ListingFailed {
+                pane,
+                generation,
+                error: crate::events::FsError::Io {
+                    path: root.clone(),
+                    source: std::io::Error::other(message),
+                },
+            });
+        }
+    };
+    let (db, fingerprint) = {
+        let inner = session.lock();
+        match (inner.database(), inner.fingerprint()) {
+            (Ok(db), Ok(fp)) => (db, fp),
+            (Err(e), _) => return fail(shared, e.to_string()),
+            (_, Err(e)) => return fail(shared, e.to_string()),
+        }
+    };
+    let listed = crate::secret::list_dir(
+        &db,
+        &fingerprint,
+        &root,
+        &inner,
+        shared.show_hidden(),
+        &|| !task.is_current() || shared.cancelled(),
+    );
+    let entries = match listed {
+        Ok(entries) => entries,
+        Err(e) => return fail(shared, e.to_string()),
+    };
+    if !task.is_current() || shared.cancelled() {
+        return;
+    }
+    let mut stats = crate::model::DirStats {
+        complete_bytes: true,
+        entries: entries.len() as u64,
+        files: 0,
+        dirs: 0,
+        bytes: 0,
+    };
+    for entry in &entries {
+        if entry.kind.is_dir() {
+            stats.dirs += 1;
+        } else {
+            stats.files += 1;
+            stats.bytes = stats.bytes.saturating_add(entry.size.unwrap_or(0));
+        }
+    }
+    {
+        let mut slots = slots.lock();
+        let Some(slot) = slots.get_mut(&pane) else {
+            return;
+        };
+        if slot.generation != generation {
+            return;
+        }
+        let mut table = SortTable::default();
+        table.extend_entries(&entries);
+        table.shrink_to_fit();
+        slot.entries = Arc::new(table);
+    }
+    if !entries.is_empty()
+        && !shared.send(UiEvent::ListingBatch {
+            pane,
+            generation,
+            entries,
+        })
+    {
+        return;
+    }
+    shared.send(UiEvent::ListingDone {
+        pane,
+        generation,
+        stats,
+    });
 }
 
 fn run_sort(

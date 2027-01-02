@@ -352,6 +352,11 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
     if let Some(dialog) = &m.overlays.network_connect {
         root = root.child(super::network_connect::view(s, dialog, appearance));
     }
+    if m.overlays.secret_op.is_some()
+        && let Some(dialog) = super::secret::op_dialog_overlay(s, appearance)
+    {
+        root = root.child(dialog);
+    }
     if let Some(dialog) = &m.overlays.compress_dialog {
         root = root.child(super::archive::compress_view(dialog, appearance));
     }
@@ -857,6 +862,11 @@ pub(super) fn pane_content(
     // the file view below.
     let body = if s.is_home_pane(cajonera_core::PaneId(pane.id)) {
         home::view(s, pane.id, appearance)
+    } else if s
+        .secret_prompts
+        .contains_key(&cajonera_core::PaneId(pane.id))
+    {
+        super::secret::unlock_view(s, pane.id, appearance)
     } else if pane.active && s.search.is_some() {
         search_results_body(s, appearance)
     } else if pane.active && s.files_pane().is_some() {
@@ -896,6 +906,13 @@ pub(super) fn pane_content(
         content = content.child(super::archive::readonly_banner(
             archive, pane.id, appearance,
         ));
+    }
+    if s.pane_is_secret(cajonera_core::PaneId(pane.id))
+        && !s
+            .secret_prompts
+            .contains_key(&cajonera_core::PaneId(pane.id))
+    {
+        content = content.child(super::secret::banner(s, pane.id, appearance));
     }
     content = content.child(body);
     if !theme::custom().translucent() {
@@ -1502,7 +1519,7 @@ pub(crate) fn pane_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::
             return files::FilesHost::file_drag_payload(s, path);
         }
         // There is no file on disk to carry out of an archive.
-        if s.is_archive_pane(pane) {
+        if s.is_archive_pane(pane) || s.pane_is_secret(pane) {
             return None;
         }
         files::FilesHost::file_drag_payload(s.files.get(&pane)?, path)

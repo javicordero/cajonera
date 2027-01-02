@@ -75,6 +75,7 @@ pub fn chosen(s: &AppState) -> Option<PathBuf> {
         || s.bookmarks.active
         || s.tags.active_tag.is_some()
         || s.active_archive().is_some()
+        || s.active_secret().is_some()
     {
         return None;
     }

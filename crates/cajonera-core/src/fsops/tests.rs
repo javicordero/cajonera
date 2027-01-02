@@ -330,6 +330,33 @@ fn conflict_rename_and_keep_both_pick_free_names() {
 }
 
 #[test]
+fn merge_cannot_add_plaintext_to_a_secret_folder() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        for policy in [ConflictPolicy::Merge, ConflictPolicy::NewerOnly] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("src");
+            let destination = root.path().join("dest");
+            write(&source.join("new.txt"), "plain");
+            std::fs::create_dir_all(destination.join("src/abc.cajonera")).unwrap();
+            write(&destination.join("src/unfinished.txt"), "partial");
+            let mut resolver = ScriptedResolver::new([]);
+            let run = run_with(
+                request(
+                    kind,
+                    vec![source.clone()],
+                    Destination::IntoDir(destination.clone()),
+                    policy,
+                ),
+                &mut resolver,
+            );
+            assert_ne!(run.outcome.status, OpStatus::Completed);
+            assert!(!destination.join("src/new.txt").exists());
+            assert!(source.join("new.txt").exists());
+        }
+    }
+}
+
+#[test]
 fn merge_directory_into_directory() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("src");

@@ -35,7 +35,7 @@ optdepends=('ffmpeg: video thumbnails'
             'smbclient: list SMB shares on a server'
             'gvfs-smb: mount SMB shares using GIO'
             'polkit: retry a denied file operation as administrator')
-makedepends=('rust' 'cargo')
+makedepends=('rust' 'cargo' 'perl')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP') # TODO: replace via `makepkg -g` (see header)
 

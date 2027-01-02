@@ -177,6 +177,7 @@ pub(crate) fn suspicion(error: &FsError) -> Suspicion {
         },
         FsError::Disconnected { .. }
         | FsError::PasswordRequired { .. }
+        | FsError::SecretFolder { .. }
         | FsError::PermissionDenied { .. }
         | FsError::NotADirectory { .. }
         | FsError::NoSpace

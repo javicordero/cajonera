@@ -36,6 +36,7 @@ pub mod platform;
 pub mod preview;
 pub mod properties;
 pub mod search;
+pub mod secret;
 pub mod session;
 pub mod tags;
 pub mod terminal;

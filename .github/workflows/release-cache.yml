@@ -104,6 +104,9 @@ jobs:
             test_args: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      # openssl-src needs a native Perl on Windows; Git Bash finds its own first.
+      OPENSSL_SRC_PERL: ${{ startsWith(matrix.os, 'windows') && 'C:/Strawberry/perl/bin/perl.exe' || 'perl' }}
     steps:
       - uses: actions/checkout@v4
         with:

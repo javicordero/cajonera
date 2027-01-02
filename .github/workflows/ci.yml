@@ -191,6 +191,9 @@ jobs:
     name: Windows x64 build and tests
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # openssl-src needs a native Perl; Git Bash finds its own first.
+      OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
     steps:
       - uses: actions/checkout@v4
         with:
@@ -302,6 +305,9 @@ jobs:
     if: github.event_name == 'schedule' && needs.plan.outputs.should_run == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # openssl-src needs a native Perl; Git Bash finds its own first.
+      OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
     steps:
       - uses: actions/checkout@v4
         with:

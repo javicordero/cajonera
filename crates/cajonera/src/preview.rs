@@ -687,7 +687,7 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     let look = FontLook::of(state, scale);
     let current = state
         .selected_entry()
-        .filter(|_| state.active_archive().is_none())
+        .filter(|_| state.active_archive().is_none() && state.active_secret().is_none())
         .filter(|e| {
             e.kind == EntryKind::File
                 && (RichPreviewKind::of(&e.path()).is_some()

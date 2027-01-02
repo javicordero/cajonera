@@ -712,6 +712,24 @@ fn is_always_skipped_dir_name(name: &str) -> bool {
 
 #[inline]
 fn is_always_skipped_path(path: &Path) -> bool {
+    // Cajonera's Secret Folder plaintext cache: decrypted files must
+    // never enter the global index (their hashed cache names would
+    // still leak vault structure next to the user's other files).
+    {
+        let names: Vec<String> = path
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s.to_string_lossy().to_string()),
+                _ => None,
+            })
+            .collect();
+        if names
+            .windows(2)
+            .any(|pair| (pair[0] == "cajonera" || pair[0] == "cajonera-dev") && pair[1] == "secret")
+        {
+            return true;
+        }
+    }
     #[cfg(not(windows))]
     {
         for pseudo in ["/proc", "/sys", "/dev", "/snap"] {

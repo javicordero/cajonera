@@ -230,6 +230,8 @@ pub enum ArchiveError {
     /// The password that was given does not open the archive or the entry.
     #[error("wrong password: {path}")]
     WrongPassword { path: PathBuf },
+    #[error("Secret Folders are read-only: {0}")]
+    SecretFolder(PathBuf),
     #[error("archive error at {path}: {message}")]
     Corrupt { path: PathBuf, message: String },
     #[error("I/O error at {path}: {source}")]
@@ -281,6 +283,7 @@ impl ArchiveError {
     pub fn into_fs_error(self) -> FsError {
         match self {
             Self::Io { path, source } => io_to_fs_error(path, source),
+            Self::SecretFolder(path) => FsError::SecretFolder { path },
             Self::ZipSlip { path } => FsError::Io {
                 path: PathBuf::from(&path),
                 source: std::io::Error::new(

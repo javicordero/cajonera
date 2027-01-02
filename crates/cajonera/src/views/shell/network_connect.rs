@@ -116,7 +116,7 @@ fn connections_store(s: &AppState) -> Option<SavedConnectionsStore> {
         .map(|p| SavedConnectionsStore::new(p.network_connections_file()))
 }
 
-fn secure_text_edit() -> rune::TextEdit {
+pub(super) fn secure_text_edit() -> rune::TextEdit {
     let mut edit = rune::TextEdit::default();
     edit.set_secure(true);
     edit

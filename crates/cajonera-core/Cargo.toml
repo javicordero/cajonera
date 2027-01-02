@@ -7,6 +7,11 @@ license.workspace = true
 description = "Cajonera core services and contracts (no Rune, GPU or window)."
 
 [dependencies]
+# Secret Folders: vendored encryption engine (separate crate; keeps its
+# unsafe FFI isolated from this crate's forbid(unsafe_code)). See
+# vendor/ciphernest-core/PATCHES.md.
+ciphernest-core = { path = "../../vendor/ciphernest-core" }
+
 # model / events / ids / core: channels, serialization, errors, logs
 crossbeam-channel.workspace = true
 serde.workspace = true

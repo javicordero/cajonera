@@ -86,7 +86,11 @@ pub fn compress(request: CompressRequest, ctx: &mut OpContext<'_>) -> OpOutcome 
     job.progress.current.clone_from(&request.destination);
     job.emit(true);
 
-    let result = job.run(&request);
+    let parent = request.destination.parent().unwrap_or(Path::new("."));
+    let result = match crate::secret::check_destination(parent) {
+        Ok(()) => job.run(&request),
+        Err(path) => Err(ArchiveError::SecretFolder(path)),
+    };
     let failed = result.is_err();
     let cancelled = matches!(result, Err(ArchiveError::Cancelled));
     if let Err(error) = result

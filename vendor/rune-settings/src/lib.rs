@@ -945,6 +945,7 @@ pub enum Section {
     Notifications,
     Updates,
     ConfigFile,
+    Security,
 }
 impl Section {
     pub fn icon(self) -> &'static Icon {
@@ -960,6 +961,7 @@ impl Section {
             Self::Notifications => &BELL,
             Self::Updates => &REFRESH,
             Self::ConfigFile => &DOCUMENT,
+            Self::Security => &LOCK,
         }
     }
 }
@@ -998,3 +1000,7 @@ glyph!(
 );
 glyph!(DOCUMENT, "M6 2h8l5 5v14H5V2ZM14 2v6h5M9 12h6M9 16h4");
 glyph!(BOLT, "M13 2L4 14h7l-1 8 9-12h-7l1-8Z");
+glyph!(
+    LOCK,
+    "M6 11V8a6 6 0 0 1 12 0v3 M5 11h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z M12 15v4"
+);
