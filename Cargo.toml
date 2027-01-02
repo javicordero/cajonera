@@ -127,8 +127,17 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Compression is unusable without optimizations.
+# Compression and key derivation are unusable without optimizations.
 [profile.dev.package]
+num-bigint-dig = { opt-level = 3 }
+rsa = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+pbkdf2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+digest = { opt-level = 3 }
+block-buffer = { opt-level = 3 }
+generic-array = { opt-level = 3 }
+ciphernest-core = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
 flate2 = { opt-level = 3 }
 lzma-rust2 = { opt-level = 3 }

@@ -39,7 +39,7 @@ mod ticks;
 mod trash;
 #[cfg(target_os = "linux")]
 mod unix_fast;
-mod validate;
+pub(crate) mod validate;
 mod wait;
 #[cfg(test)]
 mod wait_tests;
@@ -116,6 +116,8 @@ pub enum FsOpsError {
     NotADirectory(PathBuf),
     #[error("destination is read-only: {0}")]
     ReadOnlyDestination(PathBuf),
+    #[error("Secret Folders are read-only: {0}")]
+    SecretFolder(PathBuf),
     #[error("invalid name {name:?}: {reason}")]
     InvalidName { name: OsString, reason: String },
     #[error("invalid request: {0}")]
@@ -159,6 +161,7 @@ impl FsOpsError {
             },
             FsOpsError::NotADirectory(path) => FsError::NotADirectory { path },
             FsOpsError::ReadOnlyDestination(path) => FsError::ReadOnly { path },
+            FsOpsError::SecretFolder(path) => FsError::SecretFolder { path },
             FsOpsError::InvalidName { name, reason } => FsError::Io {
                 path: PathBuf::from(name),
                 source: io::Error::new(io::ErrorKind::InvalidInput, reason),
@@ -304,6 +307,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
                 FsOpsError::SourceMissing { path, .. }
                 | FsOpsError::NotADirectory(path)
                 | FsOpsError::ReadOnlyDestination(path)
+                | FsOpsError::SecretFolder(path)
                 | FsOpsError::TrashItemNotFound(path)
                 | FsOpsError::Io { path, .. } => path.clone(),
                 FsOpsError::DestinationInsideSource { destination, .. } => destination.clone(),
@@ -770,6 +774,19 @@ impl Job<'_> {
         let source_kind = kind_of_path(source);
         let destination_kind = kind_of_path(target);
         let decision = normalize_decision(source_kind, destination_kind, decision);
+        // A conflict may redirect a copy or move into an existing vault,
+        // including a nested directory below the validated destination.
+        if destination_kind == EntryKind::Dir
+            && matches!(
+                decision,
+                ConflictDecision::Merge | ConflictDecision::NewerOnly | ConflictDecision::Overwrite
+            )
+            && crate::secret::is_locked_dir(target)
+        {
+            return Err(FlowError::Fatal(FsError::SecretFolder {
+                path: target.to_owned(),
+            }));
+        }
 
         match decision {
             ConflictDecision::Overwrite => Ok(TargetAction::Overwrite(target.to_path_buf())),
@@ -905,6 +922,7 @@ fn error_path(error: &FsError) -> Option<PathBuf> {
         | FsError::NameTooLong { path }
         | FsError::Disconnected { path, .. }
         | FsError::PasswordRequired { path }
+        | FsError::SecretFolder { path }
         | FsError::Io { path, .. } => Some(path.clone()),
         FsError::NoSpace => None,
     }

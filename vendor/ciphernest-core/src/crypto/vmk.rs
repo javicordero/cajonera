@@ -328,6 +328,12 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>> {
 /// fsync the parent directory so the installation (link/rename) is durable.
 /// Failures are propagated: by the time this runs the envelope may already
 /// be installed.
+#[cfg(not(unix))]
+fn fsync_parent(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn fsync_parent(path: &Path) -> Result<()> {
     let parent: &Path = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,

@@ -599,7 +599,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         MenuItemView::separator(),
         MenuItemView::new("compress-to", t("archive.compress_to")).action(MenuCmd::CompressMenu),
     ];
-    if secret_class == Some(cajonera_core::secret::SecretClass::SecretLocked) {
+    if secret_class.is_some_and(|class| class != cajonera_core::secret::SecretClass::Normal) {
         // After Open / Open in New Tab (indexes 0-1), before the separator.
         items.splice(
             2..2,
@@ -625,7 +625,8 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             ],
         );
     }
-    if single && cursor_dir && secret_class == Some(cajonera_core::secret::SecretClass::Normal) {
+    // A half-encrypted folder offers both: encrypting again finishes it.
+    if secret_class.is_some_and(|class| class != cajonera_core::secret::SecretClass::SecretLocked) {
         items.push(menu_entry(
             "secret-encrypt",
             t("secret.encrypt"),
@@ -2034,7 +2035,7 @@ pub(super) fn request_delete(s: &mut AppState) {
 /// module (detect + spawn with the directory as cwd). No terminal is faked: when
 /// none is installed a message says so and leads to the setting.
 pub(crate) fn open_terminal(s: &mut AppState) {
-    if s.refuse_in_archive() {
+    if s.refuse_in_archive() || s.refuse_in_secret() {
         return;
     }
     open_terminal_at(s, None);

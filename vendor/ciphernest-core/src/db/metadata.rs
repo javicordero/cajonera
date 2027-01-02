@@ -65,8 +65,7 @@ impl Database {
 
     /// Legacy v1 derivation, byte-for-byte as previously inlined in
     /// `open_encrypted`: HKDF-SHA256(IKM = PKCS#8 DER, salt = None,
-    /// info = "ciphernest/sqlcipher/v1", L = 32). Shared so the migration
-    /// executor opens the source through exactly the same derivation.
+    /// info = "ciphernest/sqlcipher/v1", L = 32).
     pub(crate) fn derive_v1_db_key(private_key: &PrivateKey) -> Result<Zeroizing<[u8; 32]>> {
         // Derive the SQLCipher key from the RSA private key's PKCS#8 DER
         let der = private_key
@@ -83,35 +82,6 @@ impl Database {
         hk.expand(b"ciphernest/sqlcipher/v1", &mut okm)
             .map_err(|e| XyrisError::Crypto(format!("HKDF expand failed: {}", e)))?;
         Ok(Zeroizing::new(okm))
-    }
-
-    /// Open a keyed connection with the production cipher settings, without
-    /// the schema/metadata writes `open_with_derived_key` performs. Used by
-    /// the migration executor for read-only source access and for the
-    /// fresh shadow destination. The hex key string is held in a
-    /// `Zeroizing<String>` for the duration of the `PRAGMA key` call.
-    pub(crate) fn open_derived_connection(
-        path: &Path,
-        derived_key: &Zeroizing<[u8; 32]>,
-        read_only: bool,
-    ) -> Result<Connection> {
-        let flags = if read_only {
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-        } else {
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
-        };
-        let conn = Connection::open_with_flags(path, flags)?;
-        let key_hex = Zeroizing::new(hex::encode(&derived_key[..]));
-        conn.execute_batch(&format!(
-            "PRAGMA key = \"x'{}'\";\
-             PRAGMA cipher_page_size = 4096;\
-             PRAGMA cipher_hmac_algorithm = HMAC_SHA512;\
-             PRAGMA cipher_kdf_algorithm = PBKDF2_HMAC_SHA512;\
-             PRAGMA foreign_keys = ON;\
-             PRAGMA secure_delete = ON;",
-            *key_hex
-        ))?;
-        Ok(conn)
     }
 
     /// Open an SQLCipher database with a VMK-derived (v2) key: the caller
@@ -147,6 +117,19 @@ impl Database {
         v2_scheme: bool,
     ) -> Result<Connection> {
         let key_hex = Zeroizing::new(hex::encode(&derived_key[..]));
+
+        // Pre-create with 0600 on Unix so the database file is never world-readable
+        // between creation and chmod.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path);
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
 
         let conn = Connection::open(path)?;
 
@@ -478,6 +461,49 @@ impl Database {
         Ok(vaults)
     }
 
+    // The randomized wrapped key distinguishes files even when their names
+    // and lengths coincide. This identifies a record, not content integrity.
+    fn header_id(path: &Path) -> Result<Vec<u8>> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let mut prefix = [0; 128];
+        std::fs::File::open(path)?.read_exact(&mut prefix)?;
+        Ok(Sha256::digest(prefix).to_vec())
+    }
+
+    pub fn record_header(&self, node: i64, path: &Path) -> Result<()> {
+        let digest = Self::header_id(path)?;
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO encrypted_headers(node_id,digest) VALUES (?,?) ON CONFLICT(node_id) DO UPDATE SET digest=excluded.digest",
+            params![node,digest],
+        )?;
+        Ok(())
+    }
+
+    pub fn root_for_header(&self, key: &str, stored: &str, path: &Path) -> Result<Option<String>> {
+        let digest = Self::header_id(path)?;
+        Ok(self.conn.lock().unwrap().query_row(
+            "SELECT v.root_path FROM encrypted_headers h JOIN encrypted_files ef ON ef.node_id=h.node_id JOIN vaults v ON v.id=ef.vault_id WHERE h.digest=? AND ef.key_fingerprint=? AND ef.stored_name=? AND ef.state='encrypted' AND v.status IN ('complete','failed','encrypting')",
+            params![digest,key,stored], |row| row.get(0),
+        ).optional()?)
+    }
+
+    /// Point every record of `old_root` at `new_root`, after the user moved
+    /// or renamed the encrypted folder.
+    pub fn relocate_vault_root(
+        &self,
+        key_fingerprint: &str,
+        old_root: &str,
+        new_root: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE vaults SET root_path = ? WHERE key_fingerprint = ? AND root_path = ?",
+            params![new_root, key_fingerprint, old_root],
+        )?;
+        Ok(())
+    }
+
     // ===== Node operations =====
 
     /// Create a node (directory or file) in the vault
@@ -741,7 +767,10 @@ impl Database {
     /// relative path (e.g. a vault-root `Dockerfile`) exists in every
     /// vault, so the unscoped latest-record lookup can return another
     /// vault's record (and its plain_sha256) and block decryption.
-    /// Matching is by encrypt-vault status ('complete'/'encrypting'),
+    /// Files encrypted before a cancelled run belong to a 'failed' vault and
+    /// still count. Rows written by a decryption have the stored name as their
+    /// original path, which is what excludes them whatever the vault status.
+    /// Matching is by encrypt-vault status,
     /// deliberately NOT by `ef.state`: a decrypt of a *copy* of the
     /// folder goes through the global fallback and must not make this
     /// vault's rows invisible — and decrypt-operation vaults (status
@@ -755,7 +784,7 @@ impl Database {
     ) -> Result<Option<EncryptedFileRecordV2>> {
         let conn = self.conn.lock().unwrap();
         let row = conn.query_row(
-            "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting') AND ef.stored_name = ? ORDER BY ef.encrypted_at DESC, ef.id DESC LIMIT 1",
+            "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting', 'failed') AND ef.stored_name != ef.stored_rel_path AND ef.stored_name = ? ORDER BY ef.encrypted_at DESC, ef.id DESC LIMIT 1",
             params![key_fingerprint, vault_root, stored_name],
             |row| Ok(EncryptedFileRecordV2 {
                 id: row.get(0)?,
@@ -782,7 +811,7 @@ impl Database {
     ) -> Result<Option<EncryptedFileRecordV2>> {
         let conn = self.conn.lock().unwrap();
         let row = conn.query_row(
-            "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting') AND (ef.stored_name = ? OR ef.stored_name LIKE '%/' || ?) ORDER BY ef.encrypted_at DESC, ef.id DESC LIMIT 1",
+            "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting', 'failed') AND ef.stored_name != ef.stored_rel_path AND (ef.stored_name = ? OR ef.stored_name LIKE '%/' || ?) ORDER BY ef.encrypted_at DESC, ef.id DESC LIMIT 1",
             params![key_fingerprint, vault_root, stored_basename, stored_basename],
             |row| Ok(EncryptedFileRecordV2 {
                 id: row.get(0)?,
@@ -815,7 +844,7 @@ impl Database {
         let mut all = Vec::new();
         for root in vault_roots {
             let mut stmt = conn.prepare(
-                "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting') AND ef.vault_id != ? ORDER BY ef.encrypted_at DESC, ef.id DESC",
+                "SELECT ef.id, ef.node_id, ef.vault_id, ef.stored_name, ef.stored_rel_path, ef.size_bytes, ef.state, ef.key_fingerprint, ef.encrypted_at, ef.plain_sha256 FROM encrypted_files ef JOIN vaults v ON ef.vault_id = v.id WHERE ef.key_fingerprint = ? AND v.root_path = ? AND v.status IN ('complete', 'encrypting', 'failed') AND ef.stored_name != ef.stored_rel_path AND ef.vault_id != ? ORDER BY ef.encrypted_at DESC, ef.id DESC",
             )?;
             let rows = stmt.query_map(params![key_fingerprint, root, exclude_vault_id], |row| {
                 Ok(EncryptedFileRecordV2 {

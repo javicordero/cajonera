@@ -110,6 +110,7 @@ pub(super) fn button_state(s: &AppState) -> TagButton {
         || s.tags.active_tag.is_some()
         || s.on_home()
         || s.active_archive().is_some()
+        || s.active_secret().is_some()
     {
         TagButton::Unavailable
     } else if has_selection(s) {

@@ -1519,7 +1519,7 @@ pub(crate) fn pane_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::
             return files::FilesHost::file_drag_payload(s, path);
         }
         // There is no file on disk to carry out of an archive.
-        if s.is_archive_pane(pane) {
+        if s.is_archive_pane(pane) || s.pane_is_secret(pane) {
             return None;
         }
         files::FilesHost::file_drag_payload(s.files.get(&pane)?, path)

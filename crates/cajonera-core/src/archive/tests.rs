@@ -199,6 +199,23 @@ fn roundtrip_compress_list_and_extract_all_formats() {
 }
 
 #[test]
+fn extraction_skips_nested_secret_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("files.zip");
+    let mut writer = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    writer
+        .start_file("private/new.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(b"plain").unwrap();
+    writer.finish().unwrap();
+    let dest = tmp.path().join("dest");
+    fs::create_dir_all(dest.join("private/abc.cajonera")).unwrap();
+    let outcome = run_extract(archive, dest.clone(), ConflictPolicy::Overwrite);
+    assert!(!outcome.errors.is_empty());
+    assert!(!dest.join("private/new.txt").exists());
+}
+
+#[test]
 fn zip_slip_entries_are_rejected_and_never_escape_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let malicious_zip = tmp.path().join("evil.zip");

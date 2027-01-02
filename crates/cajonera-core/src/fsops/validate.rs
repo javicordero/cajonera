@@ -28,6 +28,18 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
         return Err(FsOpsError::InvalidRequest("no sources given".to_owned()));
     }
 
+    // The records of a Secret Folder find its files by their stored names.
+    if matches!(
+        kind,
+        OpKind::Move | OpKind::Trash | OpKind::Delete | OpKind::Rename
+    ) && let Some(entry) = request
+        .sources
+        .iter()
+        .find(|source| crate::secret::is_vault_entry(source))
+    {
+        return Err(FsOpsError::SecretFolder(entry.clone()));
+    }
+
     let mut pairs = Vec::new();
     match kind {
         OpKind::Trash | OpKind::Delete => {
@@ -313,6 +325,7 @@ fn validate_name_opt(name: Option<&std::ffi::OsStr>) -> Result<(), FsOpsError> {
 
 /// Ensure `dir` exists and is writable, or that its nearest existing ancestor is.
 pub(crate) fn ensure_destination(dir: &Path) -> Result<(), FsOpsError> {
+    crate::secret::check_destination(dir).map_err(FsOpsError::SecretFolder)?;
     let mut probe = dir;
     loop {
         match fs::metadata(probe) {

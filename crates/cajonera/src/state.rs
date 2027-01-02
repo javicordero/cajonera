@@ -2119,7 +2119,8 @@ impl AppState {
         } else {
             self.shell.sidebar.active = self.active_folder_row();
         }
-        self.shell.status.read_only = self.active_archive().is_some();
+        self.shell.status.read_only =
+            self.active_archive().is_some() || self.active_secret().is_some();
     }
 
     fn project_pane(
@@ -3353,7 +3354,10 @@ impl AppState {
             self.set_status(t_args("ops.invalid_name", &[("name", new_name.to_owned())]));
             return None;
         }
-        if path.file_name().is_some_and(|current| current == name) || self.refuse_in_archive() {
+        if path.file_name().is_some_and(|current| current == name)
+            || self.refuse_in_archive()
+            || self.refuse_in_secret()
+        {
             return None;
         }
         self.run_op(rename_request(path, name))
@@ -3361,7 +3365,7 @@ impl AppState {
 
     /// Rename multiple entries in one atomic batch operation.
     pub fn batch_rename_entries(&mut self, pairs: Vec<(PathBuf, PathBuf)>) -> Option<u64> {
-        if pairs.is_empty() {
+        if pairs.is_empty() || self.refuse_in_secret() {
             return None;
         }
         let (sources, targets): (Vec<PathBuf>, Vec<PathBuf>) = pairs.into_iter().unzip();
@@ -3386,7 +3390,7 @@ impl AppState {
     /// The folder an operation of the active pane writes to. The home page has none, and
     /// says so instead of doing nothing.
     pub(crate) fn current_folder_for_op(&mut self) -> Option<PathBuf> {
-        if self.refuse_in_archive() {
+        if self.refuse_in_archive() || self.refuse_in_secret() {
             return None;
         }
         let folder = self.active_folder().map(Path::to_path_buf);
@@ -3466,6 +3470,16 @@ impl AppState {
             return None;
         }
         self.pane(self.active_pane_id()?)?.nav.current.secret()
+    }
+
+    /// Whether `path` is a row of an unlocked Secret Folder on screen. Such paths carry
+    /// original names and do not exist on disk.
+    pub fn is_inside_secret(&self, path: &Path) -> bool {
+        self.visible_panes().into_iter().any(|pane| {
+            self.pane(pane)
+                .and_then(|pane| pane.nav.current.secret())
+                .is_some_and(|(root, _)| path != root && path.starts_with(root))
+        })
     }
 
     /// Whether `pane` shows a decrypted Secret Folder.

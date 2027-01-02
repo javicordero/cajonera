@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS encrypted_files (
     UNIQUE(vault_id, stored_rel_path)
 );
 
+CREATE TABLE IF NOT EXISTS encrypted_headers (
+    node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+    digest BLOB NOT NULL UNIQUE
+);
+
 -- Symlinks preserved across folder encrypt/decrypt: node_id of the
 -- encrypted placeholder file (whose plaintext is the target bytes) ->
 -- original link target (lossy UTF-8 copy; authoritative target bytes are

@@ -9,8 +9,6 @@ pub mod error;
 pub mod fs;
 pub mod session;
 
-mod ffi;
-
 pub use error::{Result, XyrisError};
 
 #[cfg(test)]

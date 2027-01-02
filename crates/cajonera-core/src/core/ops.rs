@@ -14,6 +14,7 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, after, bounded, never, select};
@@ -413,6 +414,11 @@ pub(crate) fn secret_unlock(
     password: crate::events::SecretPassword,
 ) {
     let worker_shared = Arc::clone(shared);
+    let request = Arc::new(());
+    shared
+        .secret_unlocks
+        .lock()
+        .insert(pane, Arc::clone(&request));
     let spawned = std::thread::Builder::new()
         .name("cajonera-secret-unlock".to_owned())
         .spawn(move || {
@@ -424,9 +430,9 @@ pub(crate) fn secret_unlock(
                     let fp = session.key_fingerprint().ok_or_else(|| {
                         crate::secret::SecretError("metadata unavailable".to_owned())
                     })?;
-                    match crate::secret::find_vault(&db, &fp, &root)? {
-                        Some(vault) if crate::secret::is_live_vault(&vault) => Ok(session),
-                        _ => Err(crate::secret::SecretError(
+                    match crate::secret::locate_vault(&db, &fp, &root)? {
+                        Some(_) => Ok(session),
+                        None => Err(crate::secret::SecretError(
                             "This folder is not a Secret Folder.".to_owned(),
                         )),
                     }
@@ -437,10 +443,23 @@ pub(crate) fn secret_unlock(
                         session,
                         root.clone(),
                     )));
+                    // The tab may have closed during the key derivation. Holding the
+                    // lock until the session is in makes closing it see one or the other.
+                    let mut unlocks = worker_shared.secret_unlocks.lock();
+                    if !unlocks
+                        .get(&pane)
+                        .is_some_and(|current| Arc::ptr_eq(current, &request))
+                    {
+                        drop(unlocks);
+                        inner.lock().lock_and_clean();
+                        return;
+                    }
+                    unlocks.remove(&pane);
                     let old = worker_shared
                         .secret_sessions
                         .lock()
                         .insert(pane, Arc::clone(&inner));
+                    drop(unlocks);
                     if let Some(old) = old {
                         old.lock().lock_and_clean();
                     }
@@ -708,18 +727,29 @@ pub(crate) fn secret_folder_op(
     }
 }
 
+/// The same limit as an ordinary recursive search.
+const MAX_SECRET_HITS: usize = 10_000;
+
 /// Recursive original-name search inside an unlocked Secret Folder,
 /// streamed as ordinary search batches over synthetic vault paths.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn secret_search(
     shared: &Arc<Shared>,
-    _pane: PaneId,
+    pane: PaneId,
     session: Arc<Mutex<crate::secret::SecretInner>>,
     id: crate::ids::SearchId,
     generation: crate::ids::Generation,
     root: PathBuf,
     query: String,
 ) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let previous = shared
+        .secret_searches
+        .lock()
+        .insert(pane, (id, Arc::clone(&cancel)));
+    if let Some((_, previous)) = previous {
+        previous.store(true, Ordering::Relaxed);
+    }
     let worker_shared = Arc::clone(shared);
     let thread_root = root.clone();
     let spawned = std::thread::Builder::new()
@@ -753,82 +783,86 @@ pub(crate) fn secret_search(
             } else {
                 query.to_lowercase()
             };
-            let mut errors = 0u32;
-            let mut capped = false;
+            let cancelled = || cancel.load(Ordering::Relaxed) || worker_shared.cancelled();
+            let (mut found, mut capped) = (0usize, false);
             let mut hits: Vec<crate::events::SearchHit> = Vec::new();
-            let mut stack: Vec<PathBuf> = vec![PathBuf::new()];
-            while let Some(inner) = stack.pop() {
-                if worker_shared.cancelled() {
-                    done(crate::events::SearchOutcome::Cancelled);
-                    return;
-                }
-                let entries = match crate::secret::list_dir(
-                    &db,
-                    &fingerprint,
-                    &thread_root,
-                    &inner,
-                    worker_shared.show_hidden(),
-                    &|| worker_shared.cancelled(),
-                ) {
-                    Ok(entries) => entries,
-                    Err(_) => {
-                        errors += 1;
-                        continue;
-                    }
-                };
-                for entry in entries {
-                    let name = entry.display_name().to_string();
-                    let rel = inner.join(&*entry.name);
-                    if entry.kind.is_dir() {
-                        stack.push(rel.clone());
-                    }
-                    let haystack = if sensitive {
-                        name.clone()
-                    } else {
-                        name.to_lowercase()
-                    };
-                    let Some(score) = (haystack == needle)
-                        .then_some(100)
-                        .or_else(|| haystack.starts_with(&needle).then_some(50))
-                        .or_else(|| haystack.contains(&needle).then_some(10))
-                    else {
-                        continue;
-                    };
-                    if hits.len() >= 10_000 {
-                        capped = true;
-                        break;
-                    }
-                    hits.push(crate::events::SearchHit {
-                        hidden: entry.hidden,
-                        metadata: Some(crate::events::MetaUpdate {
-                            readonly: entry.readonly,
-                            id: entry.id,
-                            size: entry.size,
-                            modified: entry.modified,
-                            mime: entry.mime.clone(),
-                            icon: Some(entry.icon.clone()),
-                            meta: entry.meta,
-                        }),
-                        path: thread_root.join(&rel),
-                        name: entry.name.clone().into(),
-                        kind: entry.kind,
-                        score,
-                    });
-                    if hits.len().is_multiple_of(256) {
-                        let batch = std::mem::take(&mut hits);
-                        if !worker_shared.send(UiEvent::SearchBatch {
-                            id,
-                            generation,
-                            hits: batch,
-                        }) {
-                            return;
+            let walked = crate::secret::walk(
+                &db,
+                &fingerprint,
+                &thread_root,
+                std::path::Path::new(""),
+                worker_shared.show_hidden(),
+                &cancelled,
+                &mut |inner, entries| {
+                    for entry in entries {
+                        let name = entry.display_name().to_string();
+                        let haystack = if sensitive { name } else { name.to_lowercase() };
+                        let Some(score) = (haystack == needle)
+                            .then_some(100)
+                            .or_else(|| haystack.starts_with(&needle).then_some(50))
+                            .or_else(|| haystack.contains(&needle).then_some(10))
+                        else {
+                            continue;
+                        };
+                        if found == MAX_SECRET_HITS {
+                            capped = true;
+                            return false;
+                        }
+                        found += 1;
+                        hits.push(crate::events::SearchHit {
+                            hidden: entry.hidden,
+                            metadata: Some(crate::events::MetaUpdate {
+                                readonly: entry.readonly,
+                                id: entry.id,
+                                size: entry.size,
+                                modified: entry.modified,
+                                mime: entry.mime.clone(),
+                                icon: Some(entry.icon.clone()),
+                                meta: entry.meta,
+                            }),
+                            path: thread_root.join(inner).join(&*entry.name),
+                            name: entry.name.clone().into(),
+                            kind: entry.kind,
+                            score,
+                        });
+                        if hits.len() == 256
+                            && !worker_shared.send(UiEvent::SearchBatch {
+                                id,
+                                generation,
+                                hits: std::mem::take(&mut hits),
+                            })
+                        {
+                            return false;
                         }
                     }
-                }
-                if capped {
-                    break;
+                    true
+                },
+            );
+            {
+                let mut searches = worker_shared.secret_searches.lock();
+                if searches
+                    .get(&pane)
+                    .is_some_and(|(current, _)| *current == id)
+                {
+                    searches.remove(&pane);
                 }
             }
+            if cancelled() {
+                done(crate::events::SearchOutcome::Cancelled);
+                return;
+            }
+            let errors = match walked {
+                Ok(errors) => errors,
+                Err(e) => {
+                    done(crate::events::SearchOutcome::Failed(
+                        crate::events::FsError::Io {
+                            path: thread_root.clone(),
+                            source: std::io::Error::other(e.to_string()),
+                        },
+                    ));
+                    return;
+                }
+            };
             if !hits.is_empty() {
                 worker_shared.send(UiEvent::SearchBatch {
                     id,

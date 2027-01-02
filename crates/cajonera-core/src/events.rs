@@ -39,6 +39,9 @@ pub enum FsError {
     /// An archive needs a password, or the one given did not open it.
     #[error("password required: {path}")]
     PasswordRequired { path: PathBuf },
+    /// The place is in a locked Secret Folder, which only encryption writes to.
+    #[error("Secret Folders are read-only: {path}")]
+    SecretFolder { path: PathBuf },
     #[error("{}", format_io_error(path, source))]
     Io {
         path: PathBuf,
@@ -70,6 +73,7 @@ impl Clone for FsError {
                 device: device.clone(),
             },
             FsError::PasswordRequired { path } => FsError::PasswordRequired { path: path.clone() },
+            FsError::SecretFolder { path } => FsError::SecretFolder { path: path.clone() },
             FsError::Io { path, source } => FsError::Io {
                 path: path.clone(),
                 source: std::io::Error::new(source.kind(), source.to_string()),
@@ -461,9 +465,17 @@ pub struct SecretAppChoice {
 
 /// A Secret Folder passphrase in transit. The `Debug` output is
 /// redacted so the secret can never leak into logs or diagnostics
-/// through the derived `Debug` on [`Command`].
+/// through the derived `Debug` on [`Command`], and the buffer is
+/// zeroized when dropped.
 #[derive(Clone)]
 pub struct SecretPassword(pub String);
+
+impl Drop for SecretPassword {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
 
 impl std::fmt::Debug for SecretPassword {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

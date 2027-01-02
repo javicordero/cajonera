@@ -545,6 +545,18 @@ pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, c
         state.push_toast(ToastLevel::Info, t("archive.read_only"));
         return;
     }
+    // The rows of an unlocked Secret Folder are not on disk: a file dropped on one
+    // would land next to the encrypted files, in plain text.
+    if state.is_inside_secret(target)
+        || payload
+            .sources
+            .iter()
+            .any(|source| state.is_inside_secret(source))
+    {
+        end_drag(state);
+        state.push_toast(ToastLevel::Info, t("secret.read_only"));
+        return;
+    }
     if payload.from_drawer {
         state.drag.clear();
         sync_hover(state);

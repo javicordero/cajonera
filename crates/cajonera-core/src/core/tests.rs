@@ -1215,6 +1215,10 @@ fn a_password_prompt_nobody_waits_for_is_closed() {
         cancel: Default::default(),
         show_hidden: Default::default(),
         index_changes: Default::default(),
+        secret_sessions: Default::default(),
+        secret_unlocks: Default::default(),
+        secret_searches: Default::default(),
+        secret_cancels: Default::default(),
         passwords: Default::default(),
     };
     let cancel = crate::ids::CancelToken::default();

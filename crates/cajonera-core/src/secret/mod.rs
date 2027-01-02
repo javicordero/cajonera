@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use ciphernest::crypto::hybrid::{decrypt_file_streaming, is_xyris_file};
@@ -62,12 +62,17 @@ fn err<T>(message: impl Into<String>) -> SecretResult<T> {
     Err(SecretError::new(message))
 }
 
-/// Default Cajonera key location: `~/.ssh/cajonera/cajonera_rsa_key`.
+/// Default Cajonera key location: `<data_home>/cajonera/secret/cajonera_rsa_key`
+/// on Unix (`~/.local/share/cajonera/secret/cajonera_rsa_key`) and
+/// `%LOCALAPPDATA%\cajonera\secret\cajonera_rsa_key` on Windows.
 /// The database (`<key>.db`) and VMK envelope (`<key>.vmk`) keep the
 /// engine's derivations from this path.
 pub fn default_key_path() -> Option<PathBuf> {
-    crate::platform::home_dir()
-        .map(|home| home.join(".ssh").join("cajonera").join("cajonera_rsa_key"))
+    #[cfg(windows)]
+    let base = crate::platform::state_home().or_else(crate::platform::data_home);
+    #[cfg(not(windows))]
+    let base = crate::platform::data_home();
+    base.map(|dir| dir.join("cajonera").join("secret").join("cajonera_rsa_key"))
 }
 
 /// Metadata database path for a key (engine derivation).
@@ -92,12 +97,12 @@ pub fn set_up(key: &Path, passphrase: &str) -> SecretResult<String> {
     let (priv_key, pub_key) =
         generate_rsa_keypair(RSA_BITS).map_err(|e| SecretError::new(e.to_string()))?;
     let dir = key.parent().map(Path::to_path_buf).unwrap_or_default();
-    let dir_existed = dir.exists();
     std::fs::create_dir_all(&dir).map_err(|e| SecretError::new(e.to_string()))?;
     #[cfg(unix)]
-    if !dir_existed {
+    {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| SecretError::new(e.to_string()))?;
     }
     // Never None: the private key is always passphrase-encrypted.
     save_private_key_pem(&priv_key, key, Some(passphrase))
@@ -161,7 +166,7 @@ pub fn find_vault(
         }
     }
     let vaults = db
-        .get_recent_vaults(fingerprint, 500)
+        .get_recent_vaults(fingerprint, usize::MAX >> 1)
         .map_err(|e| SecretError::new(e.to_string()))?;
     Ok(vaults
         .into_iter()
@@ -174,6 +179,85 @@ fn trim_root(s: &str) -> String {
     } else {
         s.trim_end_matches(['/', '\\']).to_string()
     }
+}
+
+/// The live vault at `root`, following the folder when it was renamed or moved.
+///
+/// The database knows a vault by its path. When nothing live is recorded there
+/// but the folder does hold encrypted files, those files say which vault it is,
+/// and its records are pointed at the new path. A copy is not followed: the
+/// records can only describe one folder, and the original still uses them.
+pub fn locate_vault(
+    db: &Database,
+    fingerprint: &str,
+    root: &Path,
+) -> SecretResult<Option<VaultRecord>> {
+    let here = find_vault(db, fingerprint, root)?;
+    if here.as_ref().is_some_and(is_live_vault) || classify_dir(root) == SecretClass::Normal {
+        return Ok(here.filter(is_live_vault));
+    }
+    let Some(old_root) = recorded_root(db, fingerprint, root)? else {
+        return Ok(None);
+    };
+    let new_root = trim_root(&root.to_string_lossy());
+    if old_root != new_root {
+        if Path::new(&old_root)
+            .try_exists()
+            .map_err(|e| SecretError::new(e.to_string()))?
+        {
+            return err(format!(
+                "This is a copy of the Secret Folder at {old_root}. Use that one, or move it away first."
+            ));
+        }
+        db.relocate_vault_root(fingerprint, &old_root, &new_root)
+            .map_err(|e| SecretError::new(e.to_string()))?;
+    }
+    Ok(db
+        .get_recent_vaults(fingerprint, usize::MAX >> 1)
+        .map_err(|e| SecretError::new(e.to_string()))?
+        .into_iter()
+        .find(|vault| trim_root(&vault.root_path) == new_root && is_live_vault(vault)))
+}
+
+/// Relocate only when every encrypted file resolves to the same recorded root.
+/// Older databases without header identities remain usable at the original path.
+fn recorded_root(db: &Database, fingerprint: &str, root: &Path) -> SecretResult<Option<String>> {
+    let mut found = None;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let io = |e: std::io::Error| SecretError::new(e.to_string());
+        for entry in std::fs::read_dir(dir).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            if !looks_encrypted_name(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let path = entry.path();
+            let kind = entry.file_type().map_err(io)?;
+            if kind.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if !kind.is_file() {
+                return err("Unexpected link in Secret Folder.");
+            }
+            let stored = path
+                .strip_prefix(root)
+                .map_err(|e| SecretError::new(e.to_string()))?;
+            let Some(candidate) = db
+                .root_for_header(fingerprint, &stored.to_string_lossy(), &path)
+                .map_err(|e| SecretError::new(e.to_string()))?
+            else {
+                return err(
+                    "Unknown encrypted file. Restore the Secret Folder to its original location.",
+                );
+            };
+            if found.as_ref().is_some_and(|prior| prior != &candidate) {
+                return err("Files from different Secret Folders cannot be relocated together.");
+            }
+            found = Some(candidate);
+        }
+    }
+    Ok(found)
 }
 
 /// Whether `record` describes a live encrypted vault (as opposed to a
@@ -189,14 +273,22 @@ pub struct SecretInner {
     pub root: PathBuf,
     /// Plaintext cache files materialized for this pane.
     pub cache_files: Vec<PathBuf>,
+    /// Names this session's cache buckets, so that two tabs never share a copy.
+    cache_id: String,
 }
 
 impl SecretInner {
     pub fn new(session: Session, root: PathBuf) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             session,
             root,
             cache_files: Vec::new(),
+            cache_id: format!(
+                "{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ),
         }
     }
 
@@ -235,6 +327,12 @@ fn make_writable(path: &Path) {
     if let Ok(meta) = std::fs::metadata(path) {
         let mut perms = meta.permissions();
         if perms.readonly() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                perms.set_mode(perms.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
             perms.set_readonly(false);
             let _ = std::fs::set_permissions(path, perms);
         }
@@ -270,56 +368,82 @@ fn make_writable_tree(dir: &Path) {
     }
 }
 
-/// Locked-folder presentation classification. This is only a display
-/// heuristic (which menu items to offer); every action re-confirms
-/// against the metadata database after unlock. A folder classifies
-/// as secret when every (sampled) child is a hashed-name directory
-/// or an engine-encrypted file.
+/// What the files of a folder say about it, without the key. This is only a
+/// heuristic (which menu items to offer, where not to write); every action
+/// re-confirms against the metadata database after unlock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretClass {
     Normal,
+    /// Encrypted files next to ordinary ones: an encryption or decryption that
+    /// did not finish, or files added from another program.
+    SecretPartial,
     SecretLocked,
 }
 
 pub fn classify_dir(path: &Path) -> SecretClass {
+    classify(path)
+}
+
+/// Whether `dir` is a locked Secret Folder or a folder inside one. Anything
+/// written there would stay in plain text among the encrypted files.
+pub(crate) fn is_locked_dir(dir: &Path) -> bool {
+    dir.file_name()
+        .is_some_and(|name| looks_encrypted_name(&name.to_string_lossy()))
+        || classify(dir) != SecretClass::Normal
+}
+
+/// Refuses to write into `dir`, which may not exist yet, when it is in a
+/// locked Secret Folder. Gives the folder that is locked.
+pub(crate) fn check_destination(dir: &Path) -> Result<(), PathBuf> {
+    match dir.ancestors().find(|dir| dir.is_dir()) {
+        Some(existing) if is_locked_dir(existing) => Err(existing.to_path_buf()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether `path` is one of the encrypted entries of a Secret Folder, which
+/// its records find by name.
+pub(crate) fn is_vault_entry(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| looks_encrypted_name(&name.to_string_lossy()))
+        && path.parent().is_some_and(|parent| {
+            parent
+                .file_name()
+                .is_some_and(|name| looks_encrypted_name(&name.to_string_lossy()))
+                || classify_dir(parent) != SecretClass::Normal
+        })
+}
+
+fn classify(path: &Path) -> SecretClass {
     let Ok(read_dir) = std::fs::read_dir(path) else {
         return SecretClass::Normal;
     };
-    let mut seen = 0usize;
     let mut magic_checks = 0usize;
-    let mut any = false;
-    for entry in read_dir.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
+    let (mut encrypted, mut ordinary) = (false, false);
+    for entry in read_dir.flatten().take(MAX_DETECT_CHILDREN) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
         if name == ".ciphernest_map" || name == ".xyris_map" {
             continue;
         }
-        any = true;
-        seen += 1;
-        if seen > MAX_DETECT_CHILDREN {
+        let is_encrypted = looks_encrypted_name(&name)
+            && entry.file_type().is_ok_and(|ft| {
+                ft.is_dir()
+                    || ft.is_file() && {
+                        magic_checks += 1;
+                        magic_checks > MAX_MAGIC_CHECKS || is_xyris_file(&entry.path())
+                    }
+            });
+        encrypted |= is_encrypted;
+        ordinary |= !is_encrypted;
+        if ordinary && encrypted {
             break;
         }
-        let Ok(ft) = entry.file_type() else {
-            return SecretClass::Normal;
-        };
-        let ok = if ft.is_dir() {
-            hashed_stem(&name).is_some()
-        } else if ft.is_file() {
-            looks_encrypted_name(&name)
-                || (magic_checks < MAX_MAGIC_CHECKS && {
-                    magic_checks += 1;
-                    is_xyris_file(&entry.path())
-                })
-        } else {
-            false
-        };
-        if !ok {
-            return SecretClass::Normal;
-        }
     }
-    if any {
-        SecretClass::SecretLocked
-    } else {
-        SecretClass::Normal
+    match (encrypted, ordinary) {
+        (true, false) => SecretClass::SecretLocked,
+        (true, true) => SecretClass::SecretPartial,
+        (false, _) => SecretClass::Normal,
     }
 }
 
@@ -343,7 +467,6 @@ fn looks_encrypted_name(name: &str) -> bool {
 /// listing/open so a large DB is not queried per file.
 struct VaultMaps {
     by_stored_name: HashMap<String, EncryptedFileRecordV2>,
-    by_basename: HashMap<String, EncryptedFileRecordV2>,
     dir_name_map: HashMap<String, String>,
     dir_stem_map: HashMap<String, String>,
 }
@@ -360,16 +483,8 @@ fn load_maps(db: &Database, fingerprint: &str, root: &Path) -> SecretResult<Vaul
         .get_encrypted_files_for_vault_roots(fingerprint, &roots, -1)
         .map_err(|e| SecretError::new(e.to_string()))?;
     let mut by_stored_name: HashMap<String, EncryptedFileRecordV2> = HashMap::new();
-    let mut by_basename: HashMap<String, EncryptedFileRecordV2> = HashMap::new();
     for rec in scoped {
-        by_stored_name
-            .entry(rec.stored_name.clone())
-            .or_insert_with(|| rec.clone());
-        if let Some(base) = Path::new(&rec.stored_name).file_name() {
-            by_basename
-                .entry(base.to_string_lossy().to_string())
-                .or_insert(rec);
-        }
+        by_stored_name.entry(rec.stored_name.clone()).or_insert(rec);
     }
 
     let mut dir_name_map: HashMap<String, String> = HashMap::new();
@@ -423,7 +538,6 @@ fn load_maps(db: &Database, fingerprint: &str, root: &Path) -> SecretResult<Vaul
 
     Ok(VaultMaps {
         by_stored_name,
-        by_basename,
         dir_name_map,
         dir_stem_map,
     })
@@ -437,22 +551,8 @@ impl VaultMaps {
         hashed_stem(stored).and_then(|stem| self.dir_stem_map.get(stem).cloned())
     }
 
-    fn record_for(
-        &self,
-        db: &Database,
-        fingerprint: &str,
-        stored_rel: &str,
-        basename: &str,
-    ) -> Option<EncryptedFileRecordV2> {
-        if let Some(rec) = self.by_stored_name.get(stored_rel) {
-            return Some(rec.clone());
-        }
-        if let Some(rec) = self.by_basename.get(basename) {
-            return Some(rec.clone());
-        }
-        db.get_latest_encrypted_file_by_stored_basename(fingerprint, basename)
-            .ok()
-            .flatten()
+    fn record_for(&self, stored_rel: &str) -> Option<&EncryptedFileRecordV2> {
+        self.by_stored_name.get(stored_rel)
     }
 }
 
@@ -472,7 +572,51 @@ pub fn list_dir(
         return err("cancelled");
     }
     let maps = load_maps(db, fingerprint, root)?;
+    let disk_dir = disk_dir(&maps, root, inner)?;
+    let listed = list_disk_dir(db, &maps, root, inner, &disk_dir, show_hidden, cancelled)?;
+    Ok(listed.into_iter().map(|(entry, _)| entry).collect())
+}
 
+/// Every entry of a vault, folder by folder, for the recursive search. The
+/// names are loaded once. `visit` gets each folder's original relative path
+/// and its entries, and returns false to stop.
+pub fn walk(
+    db: &Database,
+    fingerprint: &str,
+    root: &Path,
+    start: &Path,
+    show_hidden: bool,
+    cancelled: &dyn Fn() -> bool,
+    visit: &mut dyn FnMut(&Path, Vec<FileEntry>) -> bool,
+) -> SecretResult<u32> {
+    let maps = load_maps(db, fingerprint, root)?;
+    let mut errors = 0u32;
+    let mut stack = vec![(start.to_path_buf(), disk_dir(&maps, root, start)?)];
+    while let Some((inner, dir)) = stack.pop() {
+        if cancelled() {
+            return err("cancelled");
+        }
+        let Ok(listed) = list_disk_dir(db, &maps, root, &inner, &dir, show_hidden, cancelled)
+        else {
+            errors += 1;
+            continue;
+        };
+        let mut entries = Vec::with_capacity(listed.len());
+        for (entry, path) in listed {
+            if entry.kind.is_dir() {
+                stack.push((inner.join(&*entry.name), path));
+            }
+            entries.push(entry);
+        }
+        if !visit(&inner, entries) {
+            break;
+        }
+    }
+    Ok(errors)
+}
+
+/// The ciphertext folder on disk of the original relative folder `inner`.
+fn disk_dir(maps: &VaultMaps, root: &Path, inner: &Path) -> SecretResult<PathBuf> {
     // Walk the ciphertext tree to the stored counterpart of `inner`.
     let mut disk_dir = root.to_path_buf();
     for comp in inner.components() {
@@ -494,7 +638,18 @@ pub fn list_dir(
             None => return err("folder not found in Secret Folder"),
         }
     }
+    Ok(disk_dir)
+}
 
+fn list_disk_dir(
+    db: &Database,
+    maps: &VaultMaps,
+    root: &Path,
+    inner: &Path,
+    disk_dir: &Path,
+    show_hidden: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> SecretResult<Vec<(FileEntry, PathBuf)>> {
     let shared_parent = SharedPath::new(if inner.as_os_str().is_empty() {
         root.to_path_buf()
     } else {
@@ -504,8 +659,13 @@ pub fn list_dir(
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut next_id: u32 = 1;
 
-    let read_dir = std::fs::read_dir(&disk_dir).map_err(|e| SecretError::new(e.to_string()))?;
-    for entry in read_dir.flatten() {
+    let mut on_disk: Vec<_> = std::fs::read_dir(disk_dir)
+        .map_err(|e| SecretError::new(e.to_string()))?
+        .flatten()
+        .collect();
+    // In a half-encrypted folder the encrypted entry wins over its leftover.
+    on_disk.sort_by_key(|entry| !looks_encrypted_name(&entry.file_name().to_string_lossy()));
+    for entry in on_disk {
         if cancelled() {
             return err("cancelled");
         }
@@ -543,7 +703,7 @@ pub fn list_dir(
                 .unwrap_or(&disk_path)
                 .to_string_lossy()
                 .to_string();
-            let rec = maps.record_for(db, fingerprint, &stored_rel, &stored_name);
+            let rec = maps.record_for(&stored_rel);
             match rec {
                 Some(rec) => {
                     let original_rel = PathBuf::from(&rec.stored_rel_path);
@@ -600,7 +760,7 @@ pub fn list_dir(
         if !seen_names.insert(name.clone()) {
             continue;
         }
-        result.push(FileEntry {
+        let listed = FileEntry {
             id: next_id,
             parent: Some(shared_parent.clone()),
             name: std::ffi::OsString::from(name).into_boxed_os_str(),
@@ -612,7 +772,8 @@ pub fn list_dir(
             mime,
             icon: SharedStr::from(icon),
             meta: MetaState::Ready,
-        });
+        };
+        result.push((listed, disk_path));
         next_id = next_id.saturating_add(1);
     }
     Ok(result)
@@ -642,8 +803,15 @@ fn icon_for_mime(mime: &str, kind: EntryKind) -> String {
 
 /// Cache bucket for one stored file, keyed by everything that changes
 /// when the ciphertext changes. Contains no original filename.
-fn cache_bucket(cache_root: &Path, root: &Path, rec: &EncryptedFileRecordV2) -> PathBuf {
+fn cache_bucket(
+    cache_root: &Path,
+    cache_id: &str,
+    root: &Path,
+    rec: &EncryptedFileRecordV2,
+) -> PathBuf {
     let mut hasher = Sha256::new();
+    hasher.update(cache_id.as_bytes());
+    hasher.update(b"\0");
     hasher.update(root.to_string_lossy().as_bytes());
     hasher.update(b"\0");
     hasher.update(rec.stored_name.as_bytes());
@@ -691,25 +859,16 @@ pub fn open_entry(
     let fingerprint = inner.fingerprint()?;
     let root = inner.root.clone();
     let maps = load_maps(&db, &fingerprint, &root)?;
-    let basename = original_rel
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let original_str = original_rel.to_string_lossy().to_string();
-
-    let mut record: Option<EncryptedFileRecordV2> = None;
-    for rec in maps.by_stored_name.values() {
-        if rec.stored_rel_path == original_str && rec.state == "encrypted" {
-            record = Some(rec.clone());
-            break;
-        }
-    }
-    if record.is_none() {
-        record = maps
-            .record_for(&db, &fingerprint, "", &basename)
-            .filter(|rec| rec.stored_rel_path == original_str || rec.state == "encrypted");
-    }
+    let record = maps
+        .by_stored_name
+        .values()
+        .filter(|rec| Path::new(&rec.stored_rel_path) == original_rel)
+        .find(|rec| root.join(&rec.stored_name).is_file())
+        .cloned();
     let Some(rec) = record else {
+        if root.join(original_rel).is_file() {
+            return err("this file is not encrypted yet; encrypt the folder again to finish");
+        }
         return err("file not found in Secret Folder");
     };
     if db.get_symlink_target(rec.node_id).ok().flatten().is_some() {
@@ -717,11 +876,8 @@ pub fn open_entry(
     }
 
     let stored_path = root.join(&rec.stored_name);
-    if !stored_path.is_file() {
-        return err("encrypted file is missing");
-    }
 
-    let bucket = cache_bucket(cache_root, &root, &rec);
+    let bucket = cache_bucket(cache_root, &inner.cache_id, &root, &rec);
     let stored_stem = Path::new(&rec.stored_name)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -731,11 +887,16 @@ pub fn open_entry(
         _ => stored_stem,
     };
     let dst = bucket.join(&cache_name);
-    if dst.is_file() {
-        if !inner.cache_files.contains(&dst) {
-            inner.cache_files.push(dst.clone());
+    if let Ok(meta) = std::fs::symlink_metadata(&dst) {
+        if !meta.is_file() || !inner.cache_files.contains(&dst) {
+            return err("Unexpected entry in the Secret Folder cache.");
         }
-        return Ok(dst);
+        if rec.plain_sha256.is_some() && hash_file_hex(&dst) == rec.plain_sha256 {
+            return Ok(dst);
+        }
+        make_writable(&dst);
+        std::fs::remove_file(&dst).map_err(|e| SecretError::new(e.to_string()))?;
+        inner.cache_files.retain(|file| file != &dst);
     }
 
     std::fs::create_dir_all(&bucket).map_err(|e| SecretError::new(e.to_string()))?;
@@ -780,7 +941,8 @@ fn set_readonly_file(path: &Path) {
 }
 
 /// Encrypt `path` in place under a freshly unlocked session.
-/// Refuses when the folder is already a completed vault.
+/// Refuses when the folder is already a completed vault. One that was left
+/// half done, or that got ordinary files since, is completed instead.
 pub fn encrypt_folder_with_key<F: FnMut(u64, u64, &Path) + Send + 'static>(
     key: &Path,
     passphrase: &str,
@@ -796,8 +958,9 @@ pub fn encrypt_folder_with_key<F: FnMut(u64, u64, &Path) + Send + 'static>(
         let fingerprint = session
             .key_fingerprint()
             .ok_or_else(|| SecretError::new("metadata unavailable"))?;
-        if let Some(vault) = find_vault(&db, &fingerprint, path)?
+        if let Some(vault) = locate_vault(&db, &fingerprint, path)?
             && vault.status == "complete"
+            && classify_dir(path) == SecretClass::SecretLocked
         {
             return err("This folder is already a Secret Folder.");
         }
@@ -836,9 +999,8 @@ pub fn decrypt_folder_with_key<F: FnMut(u64, u64, &Path) + Send + 'static>(
         let fingerprint = session
             .key_fingerprint()
             .ok_or_else(|| SecretError::new("metadata unavailable"))?;
-        match find_vault(&db, &fingerprint, path)? {
-            Some(vault) if is_live_vault(&vault) => {}
-            _ => return err("This folder is not a Secret Folder."),
+        if locate_vault(&db, &fingerprint, path)?.is_none() {
+            return err("This folder is not a Secret Folder.");
         }
         let private_key = session
             .private_key()
@@ -971,6 +1133,11 @@ mod tests {
         assert!(!opened_name.starts_with("notes"), "{opened_name}");
         assert!(opened_name.ends_with(".txt"), "{opened_name}");
 
+        make_writable(&opened);
+        std::fs::write(&opened, b"edited").unwrap();
+        let reopened = open_entry(&mut inner, &cache_root, Path::new("notes.txt")).unwrap();
+        assert_eq!(std::fs::read(reopened).unwrap(), b"hello\n");
+
         // Locking removes the session's cache files.
         inner.lock_and_clean();
         assert!(!opened.exists());
@@ -1021,6 +1188,233 @@ mod tests {
         assert!(leftovers.is_empty(), "cache leftovers: {leftovers:?}");
     }
 
+    fn run_encrypt(key: &Path, vault: &Path, stop_after: u64) -> OperationResult {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (token, mut files) = (Arc::clone(&cancel), 0);
+        encrypt_folder_with_key(
+            key,
+            "pw",
+            vault,
+            move |_, _, _: &Path| {
+                files += 1;
+                token.store(files >= stop_after, Ordering::Relaxed);
+            },
+            cancel,
+        )
+        .unwrap()
+    }
+
+    fn run_decrypt(key: &Path, vault: &Path) -> SecretResult<OperationResult> {
+        decrypt_folder_with_key(
+            key,
+            "pw",
+            vault,
+            |_, _, _: &Path| {},
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    fn names(inner: &SecretInner, dir: &str) -> Vec<String> {
+        let (db, fp) = (inner.database().unwrap(), inner.fingerprint().unwrap());
+        let mut names: Vec<String> =
+            list_dir(&db, &fp, &inner.root, Path::new(dir), true, &|| false)
+                .unwrap()
+                .iter()
+                .map(|e| e.display_name().to_string())
+                .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_cancelled_encryption_can_be_finished_and_every_file_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, vault, cache) = (
+            dir.path().join("key"),
+            dir.path().join("vault"),
+            dir.path().join("cache"),
+        );
+        set_up(&key, "pw").unwrap();
+        std::fs::create_dir_all(vault.join("docs")).unwrap();
+        let files = ["a.txt", "b.txt", "docs/c.txt", "docs/d.txt"].map(PathBuf::from);
+        for file in &files {
+            std::fs::write(vault.join(file), file.to_str().unwrap()).unwrap();
+        }
+        assert_eq!(run_encrypt(&key, &vault, 2).processed_files, 2);
+        assert_eq!(classify_dir(&vault), SecretClass::SecretPartial);
+        assert_eq!(run_encrypt(&key, &vault, u64::MAX).processed_files, 2);
+        assert_eq!(classify_dir(&vault), SecretClass::SecretLocked);
+
+        let mut inner = SecretInner::new(unlock_session(&key, "pw").unwrap(), vault.clone());
+        assert_eq!(names(&inner, ""), ["a.txt", "b.txt", "docs"]);
+        assert_eq!(names(&inner, "docs"), ["c.txt", "d.txt"]);
+        for file in &files {
+            let opened = open_entry(&mut inner, &cache, file).unwrap();
+            assert_eq!(
+                std::fs::read(opened).unwrap(),
+                file.to_str().unwrap().as_bytes()
+            );
+        }
+        inner.lock_and_clean();
+
+        assert!(run_decrypt(&key, &vault).unwrap().failed_files.is_empty());
+        for file in &files {
+            assert!(vault.join(file).is_file());
+        }
+    }
+
+    #[test]
+    fn files_added_from_outside_are_encrypted_without_losing_any() {
+        let (dir, key, vault) = encrypted_fixture();
+        std::fs::write(vault.join("new.txt"), b"new").unwrap();
+        // Same name as an encrypted file, other contents.
+        std::fs::write(vault.join("notes.txt"), b"other").unwrap();
+        assert_eq!(classify_dir(&vault), SecretClass::SecretPartial);
+        let result = run_encrypt(&key, &vault, u64::MAX);
+        assert_eq!(result.processed_files, 1);
+        assert_eq!(result.failed_files.len(), 1, "{:?}", result.failed_files);
+        assert_eq!(std::fs::read(vault.join("notes.txt")).unwrap(), b"other");
+        let mut inner = SecretInner::new(unlock_session(&key, "pw").unwrap(), vault);
+        let cache = dir.path().join("cache");
+        for (name, contents) in [("new.txt", "new"), ("notes.txt", "hello\n")] {
+            let opened = open_entry(&mut inner, &cache, Path::new(name)).unwrap();
+            assert_eq!(std::fs::read_to_string(opened).unwrap(), contents);
+        }
+        inner.lock_and_clean();
+    }
+
+    #[test]
+    fn relocation_distinguishes_equal_names_and_sizes_and_rejects_mixed_roots() {
+        let (dir, key, vault) = encrypted_fixture();
+        let other = dir.path().join("another");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("notes.txt"), b"world\n").unwrap();
+        assert!(run_encrypt(&key, &other, u64::MAX).failed_files.is_empty());
+        let moved = dir.path().join("moved");
+        std::fs::rename(&other, &moved).unwrap();
+        let session = unlock_session(&key, "pw").unwrap();
+        let db = session.database().unwrap();
+        let fp = session.key_fingerprint().unwrap();
+        let original = find_vault(&db, &fp, &other).unwrap().unwrap();
+        let name = std::fs::read_dir(&moved)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        let extra = std::fs::read_dir(&vault)
+            .unwrap()
+            .flatten()
+            .find(|e| e.path().is_file() && e.file_name() != name)
+            .unwrap();
+        let mixed = moved.join(extra.file_name());
+        std::fs::copy(extra.path(), &mixed).unwrap();
+        assert!(locate_vault(&db, &fp, &moved).is_err());
+        assert!(find_vault(&db, &fp, &moved).unwrap().is_none());
+        std::fs::remove_file(mixed).unwrap();
+        let found = locate_vault(&db, &fp, &moved).unwrap().unwrap();
+        assert_eq!(found.id, original.id);
+    }
+
+    #[test]
+    fn a_renamed_vault_is_followed_and_a_copy_is_refused() {
+        let (dir, key, vault) = encrypted_fixture();
+        let moved = dir.path().join("moved");
+        std::fs::rename(&vault, &moved).unwrap();
+        let session = unlock_session(&key, "pw").unwrap();
+        let (db, fp) = (
+            session.database().unwrap(),
+            session.key_fingerprint().unwrap(),
+        );
+        assert!(locate_vault(&db, &fp, &moved).unwrap().is_some());
+
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let target = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        copy(&moved, &vault);
+        assert!(locate_vault(&db, &fp, &vault).is_err());
+        drop(db);
+        session.lock();
+
+        assert!(run_decrypt(&key, &moved).unwrap().failed_files.is_empty());
+        assert_eq!(std::fs::read(moved.join("notes.txt")).unwrap(), b"hello\n");
+    }
+
+    #[test]
+    fn two_sessions_do_not_share_cache_files() {
+        let (dir, key, vault) = encrypted_fixture();
+        let cache = dir.path().join("cache");
+        let open = || {
+            let mut inner = SecretInner::new(unlock_session(&key, "pw").unwrap(), vault.clone());
+            let path = open_entry(&mut inner, &cache, Path::new("notes.txt")).unwrap();
+            (inner, path)
+        };
+        let ((mut first, first_path), (mut second, second_path)) = (open(), open());
+        first.lock_and_clean();
+        assert!(!first_path.exists() && second_path.is_file());
+        second.lock_and_clean();
+    }
+
+    #[test]
+    fn file_operations_do_not_write_into_a_locked_vault() {
+        use crate::events::{Destination, FsError, FsOpRequest, OpKind};
+        let (dir, _key, vault) = encrypted_fixture();
+        let plain = dir.path().join("plain.txt");
+        std::fs::write(&plain, b"plain").unwrap();
+        let refused = |kind, source: &Path, destination| {
+            let request = FsOpRequest {
+                sources: vec![source.to_path_buf()],
+                destination,
+                kind,
+                options: Default::default(),
+            };
+            crate::fsops::validate::validate(&request)
+                .is_err_and(|e| matches!(e.into_fs_error(), FsError::SecretFolder { .. }))
+        };
+        let into = |path: &Path| Destination::IntoDir(path.to_path_buf());
+        let stored = std::fs::read_dir(&vault)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        assert!(refused(OpKind::Copy, &plain, into(&vault)));
+        assert!(refused(OpKind::Move, &plain, into(&stored)));
+        // The row of a folder in the unlocked view, which is not on disk.
+        assert!(refused(OpKind::Move, &plain, into(&vault.join("movies"))));
+        assert!(refused(OpKind::Delete, &stored, into(&vault)));
+        assert!(refused(OpKind::Move, &stored, into(dir.path())));
+        // The folder as a whole stays an ordinary one.
+        assert!(!refused(OpKind::Delete, &vault, into(dir.path())));
+        assert!(!refused(OpKind::Copy, &stored, into(dir.path())));
+    }
+
+    #[test]
+    fn version_folders_are_not_a_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["1.0", "2.3"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        assert_eq!(classify_dir(dir.path()), SecretClass::Normal);
+        std::fs::write(dir.path().join("ab12.cajonera"), b"not encrypted").unwrap();
+        assert_eq!(classify_dir(dir.path()), SecretClass::Normal);
+    }
+
+    #[test]
+    fn stored_names_never_change() {
+        // Names on disk depend on these values.
+        assert_eq!(hash_name_stem("docs"), "217e96cd2f311f32");
+        assert_eq!(hash_name_stem(""), "30406ea523c53def");
+    }
+
     #[test]
     fn encrypt_refuses_completed_vault() {
         let (_dir, key, vault) = encrypted_fixture();
@@ -1032,5 +1426,22 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         assert!(again.is_err());
+    }
+
+    #[test]
+    fn default_key_lives_in_cajonera_data_dir_not_ssh() {
+        let path = default_key_path().expect("default key path should be discoverable");
+        assert!(
+            !path.components().any(|c| c.as_os_str() == ".ssh"),
+            "key must live in Cajonera's data directory, not ~/.ssh: {}",
+            path.display()
+        );
+        assert!(
+            path.ends_with(
+                Path::new("cajonera")
+                    .join("secret")
+                    .join("cajonera_rsa_key")
+            )
+        );
     }
 }

@@ -1,4 +1,6 @@
-use crate::crypto::hybrid::{decrypt_file_streaming, encrypt_file_streaming};
+use crate::crypto::hybrid::{
+    decrypt_file_streaming, encrypt_bytes_streaming, encrypt_file_streaming,
+};
 use crate::crypto::keys::{PrivateKey, PublicKey};
 use crate::db::metadata::Database;
 use crate::error::Result;
@@ -57,15 +59,26 @@ fn normalize_ext(ext: &str) -> String {
     format!(".{}", trimmed)
 }
 
-/// Deterministic hash stem for a file or directory name (hex `DefaultHasher`
-/// without extension). Used both by folder encryption/decryption and by the
+/// Deterministic hash stem for a file or directory name, without extension.
+/// The algorithm is fixed here because names on disk depend on it: SipHash-1-3
+/// with zero keys over the UTF-8 bytes and a closing 0xFF, which is what std's
+/// `DefaultHasher` produced for `str` when the format was defined but does not
+/// promise to keep. Used both by folder encryption/decryption and by the
 /// TUI browser to resolve encrypted folder names.
 pub fn hash_name_stem(filename: &str) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    filename.hash(&mut hasher);
+    use std::hash::Hasher;
+    let mut hasher = siphasher::sip::SipHasher13::new();
+    hasher.write(filename.as_bytes());
+    hasher.write_u8(0xff);
     format!("{:x}", hasher.finish())
+}
+
+/// Unpredictable temp sibling path using 128 bits of OS entropy.
+fn random_temp_sibling(dst: &Path, label: &str) -> PathBuf {
+    use rand::RngCore;
+    let mut suffix = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut suffix);
+    dst.with_file_name(format!(".{}.tmp{}", label, hex::encode(suffix)))
 }
 
 fn hash_filename(filename: &str, ext: &str) -> String {
@@ -80,6 +93,59 @@ fn hash_rel_path(rel_path: &Path, ext: &str) -> PathBuf {
         hashed.push(hash_filename(&component.as_os_str().to_string_lossy(), ext));
     }
     hashed
+}
+
+/// Original names of the hashed directories a previous, unfinished run left.
+fn known_hashed_dirs(
+    database: &Database,
+    fingerprint: &str,
+    ext: &str,
+) -> Result<HashMap<String, String>> {
+    Ok(database
+        .get_all_dir_names(fingerprint)?
+        .into_iter()
+        .map(|name| (hash_filename(&name, ext), name))
+        .collect())
+}
+
+/// `rel_path` with the directories that are already hashed under their
+/// original names, so that hashing it again gives the same path.
+fn original_rel_path(rel_path: &Path, hashed_dirs: &HashMap<String, String>) -> PathBuf {
+    rel_path
+        .components()
+        .map(|component| {
+            let name = component.as_os_str().to_string_lossy();
+            match hashed_dirs.get(name.as_ref()) {
+                Some(original) => std::ffi::OsString::from(original),
+                None => component.as_os_str().to_os_string(),
+            }
+        })
+        .collect()
+}
+
+/// Whether `dst` holds the only copy of another file's contents: it is
+/// recorded as encrypted and its plaintext is not the one in `src`.
+fn holds_other_contents(
+    database: &Database,
+    fingerprint: &str,
+    vault_root: &str,
+    stored_name: &str,
+    src: &Path,
+    dst: &Path,
+) -> Result<bool> {
+    if std::fs::symlink_metadata(dst).is_err() {
+        return Ok(false);
+    }
+    let Some(record) = database.get_latest_encrypted_file_by_stored_name_for_vault_root(
+        fingerprint,
+        stored_name,
+        vault_root,
+    )?
+    else {
+        return Ok(false); // Ciphertext that never got its record: the plaintext is still here.
+    };
+    Ok(record.state == "encrypted"
+        && (record.plain_sha256.is_none() || record.plain_sha256 != hash_file_sha256(src).ok()))
 }
 
 /// True if every component is a normal path component. Restored paths from
@@ -159,7 +225,9 @@ fn encrypt_folder_impl(
     };
 
     // Create vault record
-    let vault_id = database.create_vault(fingerprint, &dst.to_string_lossy(), "encrypting")?;
+    let vault_root = dst.to_string_lossy().to_string();
+    let hashed_dirs = known_hashed_dirs(database, fingerprint, &ext)?;
+    let vault_id = database.create_vault(fingerprint, &vault_root, "encrypting")?;
 
     // Create root node for the vault
     let root_node_id = database.create_node(
@@ -171,10 +239,17 @@ fn encrypt_folder_impl(
 
     // Mirror every directory (including empty ones) as a hashed directory,
     // so empty folders survive encryption instead of being dropped.
+    // Those a previous run already hashed keep their names.
+    let is_hashed = |dir: &PathBuf| {
+        dir.file_name()
+            .is_some_and(|name| hashed_dirs.contains_key(name.to_string_lossy().as_ref()))
+    };
     for dir_rel in &dirs {
-        std::fs::create_dir_all(dst.join(hash_rel_path(dir_rel, &ext)))?;
-        database.get_or_create_node_path(vault_id, Some(root_node_id), dir_rel, "dir")?;
+        let original = original_rel_path(dir_rel, &hashed_dirs);
+        std::fs::create_dir_all(dst.join(hash_rel_path(&original, &ext)))?;
+        database.get_or_create_node_path(vault_id, Some(root_node_id), &original, "dir")?;
     }
+    let plain_dirs: Vec<PathBuf> = dirs.iter().filter(|dir| !is_hashed(dir)).cloned().collect();
 
     let mut cancelled = false;
     for entry in encryptable {
@@ -184,10 +259,25 @@ fn encrypt_folder_impl(
         }
 
         let src_path = &entry.path;
-        let rel_path = &entry.relative_path;
+        let rel_path = &original_rel_path(&entry.relative_path, &hashed_dirs);
         // Hash every component (directories + filename), preserving structure
         let hashed_rel_path = hash_rel_path(rel_path, &ext);
         let dst_path = dst.join(&hashed_rel_path);
+        // Never replace the ciphertext of a different file with the same name.
+        if holds_other_contents(
+            database,
+            fingerprint,
+            &vault_root,
+            &hashed_rel_path.to_string_lossy(),
+            src_path,
+            &dst_path,
+        )? {
+            result.failed_files.push((
+                src_path.to_path_buf(),
+                "an encrypted file with this name already exists".into(),
+            ));
+            continue;
+        }
         if let Some(parent) = dst_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -209,27 +299,15 @@ fn encrypt_folder_impl(
                 use sha2::{Digest, Sha256};
                 hex::encode(Sha256::digest(&target_bytes))
             };
-            let tmp_plain = std::env::temp_dir().join(format!(
-                ".ciphernest-link-{}-{}",
-                std::process::id(),
-                dst_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            ));
-            let enc_result: Result<()> = (|| {
-                std::fs::write(&tmp_plain, &target_bytes)?;
-                let mut link_progress = |current: u64, total: u64| {
-                    if let Some(cb) = cb {
-                        let c_path =
-                            std::ffi::CString::new(src_path.to_string_lossy().as_bytes()).unwrap();
-                        cb(cb_ctx, current, total, c_path.as_ptr());
-                    }
-                };
-                encrypt_file_streaming(&tmp_plain, &dst_path, public_key, &mut link_progress)?;
-                Ok(())
-            })();
-            std::fs::remove_file(&tmp_plain).ok();
+            let mut link_progress = |current: u64, total: u64| {
+                if let Some(cb) = cb {
+                    let c_path =
+                        std::ffi::CString::new(src_path.to_string_lossy().as_bytes()).unwrap();
+                    cb(cb_ctx, current, total, c_path.as_ptr());
+                }
+            };
+            let enc_result =
+                encrypt_bytes_streaming(&target_bytes, &dst_path, public_key, &mut link_progress);
             match enc_result {
                 Ok(_) => {
                     let rel_path_str = rel_path.to_string_lossy().to_string();
@@ -237,6 +315,7 @@ fn encrypt_folder_impl(
                     let record_result = database
                         .get_or_create_node_path(vault_id, Some(root_node_id), rel_path, "file")
                         .and_then(|node_id| {
+                            database.record_header(node_id, &dst_path)?;
                             database.record_encrypted_file_v2(
                                 node_id,
                                 vault_id,
@@ -256,7 +335,10 @@ fn encrypt_folder_impl(
                         });
                     match record_result {
                         Ok(()) => {
-                            std::fs::remove_file(src_path).ok();
+                            // A link to a directory counts as one on Windows.
+                            if std::fs::remove_file(src_path).is_err() && cfg!(windows) {
+                                std::fs::remove_dir(src_path).ok();
+                            }
                             result.processed_files += 1;
                             result.bytes_processed += target_bytes.len() as u64;
                         }
@@ -297,6 +379,7 @@ fn encrypt_folder_impl(
                 let record_result = database
                     .get_or_create_node_path(vault_id, Some(root_node_id), rel_path, "file")
                     .and_then(|node_id| {
+                        database.record_header(node_id, &dst_path)?;
                         database.record_encrypted_file_v2(
                             node_id,
                             vault_id,
@@ -346,7 +429,7 @@ fn encrypt_folder_impl(
         // Remove only the original directories (deepest first). Each now has a
         // hashed mirror on disk, so removing the empty original loses nothing;
         // hashed mirror dirs (different names) are never touched by this.
-        remove_dirs_deepest_first(src, &dirs);
+        remove_dirs_deepest_first(src, &plain_dirs);
 
         // No plaintext rename map file: original-name mappings live only in
         // the SQLCipher database. Remove any stale map left by older versions.
@@ -618,10 +701,10 @@ fn decrypt_folder_impl(
             std::fs::create_dir_all(parent)?;
         }
 
-        // Atomic decrypt: write to a temp sibling, verify, then rename.
+        // Atomic decrypt: write to an unpredictable temp sibling, verify, then rename.
         // Failures never leave partial plaintext at the destination and
         // never clobber an existing destination file.
-        let tmp_path = dst_path.with_file_name(format!(".{}.tmp{}", file_name, std::process::id()));
+        let tmp_path = random_temp_sibling(&dst_path, &file_name);
 
         let mut file_progress = |current: u64, total: u64| {
             if let Some(cb) = cb {
@@ -635,7 +718,8 @@ fn decrypt_folder_impl(
                 let computed_hash = hash_file_sha256(&tmp_path).ok();
                 let hash_ok = match (&expected_plain_sha256, &computed_hash) {
                     (Some(expected), Some(computed)) => expected == computed,
-                    _ => true, // legacy record without hash: GCM tags already verified
+                    (Some(_), None) => false, // fail closed if expected hash cannot be verified
+                    (None, _) => true, // legacy record without hash: GCM tags already verified
                 };
                 if !hash_ok {
                     std::fs::remove_file(&tmp_path).ok();
@@ -680,11 +764,18 @@ fn decrypt_folder_impl(
                             &dst_path,
                         )
                     };
-                    #[cfg(not(unix))]
-                    let link_result: std::io::Result<()> = Err(std::io::Error::new(
-                        std::io::ErrorKind::Unsupported,
-                        "symlinks unsupported",
-                    ));
+                    // Windows needs developer mode or a privilege for this. Without it
+                    // the ciphertext stays and the file is reported as failed.
+                    #[cfg(windows)]
+                    let link_result = {
+                        let target = String::from_utf8_lossy(&target_bytes).into_owned();
+                        let resolved = dst_path.parent().unwrap_or(dst).join(&target);
+                        if resolved.is_dir() {
+                            std::os::windows::fs::symlink_dir(&target, &dst_path)
+                        } else {
+                            std::os::windows::fs::symlink_file(&target, &dst_path)
+                        }
+                    };
                     if let Err(e) = link_result {
                         result.failed_files.push((
                             src_path.to_path_buf(),
@@ -990,19 +1081,26 @@ where
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let tmp_path = dst.with_file_name(format!(".{}.tmp{}", file_name, std::process::id()));
+    let tmp_path = random_temp_sibling(dst, &file_name);
     if let Err(e) = decrypt_file_streaming(src, &tmp_path, private_key, progress) {
         std::fs::remove_file(&tmp_path).ok();
         return Err(e);
     }
     let computed = hash_file_sha256(&tmp_path).ok();
-    if let (Some(expected), Some(actual)) = (expected_plain_sha256, &computed) {
-        if expected != actual {
+    match (expected_plain_sha256, &computed) {
+        (Some(expected), Some(actual)) if expected != actual => {
             std::fs::remove_file(&tmp_path).ok();
             return Err(crate::error::XyrisError::Crypto(
                 "plaintext SHA-256 mismatch (truncated or corrupt)".into(),
             ));
         }
+        (Some(_), None) => {
+            std::fs::remove_file(&tmp_path).ok();
+            return Err(crate::error::XyrisError::Crypto(
+                "could not verify decrypted plaintext SHA-256".into(),
+            ));
+        }
+        _ => {}
     }
     if std::fs::symlink_metadata(dst).is_ok() {
         std::fs::remove_file(&tmp_path).ok();
@@ -1018,6 +1116,12 @@ where
     Ok(computed)
 }
 
+#[cfg(not(unix))]
+fn fsync_parent_dir(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn fsync_parent_dir(path: &Path) -> std::io::Result<()> {
     let parent: &Path = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -1403,6 +1507,7 @@ mod tests {
         assert_eq!(std::fs::read(a.join("sub/data.txt")).unwrap(), b"data\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn hidden_files_and_symlinks_round_trip() {
         let dir = tempfile::tempdir().unwrap();

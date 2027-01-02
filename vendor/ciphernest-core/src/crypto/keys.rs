@@ -6,8 +6,9 @@ use rand::RngCore;
 use rsa::pkcs1::EncodeRsaPublicKey;
 use rsa::{traits::PublicKeyParts, Oaep, RsaPrivateKey, RsaPublicKey};
 use std::fs;
-use std::path::Path;
-use zeroize::ZeroizeOnDrop;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyFormat {
@@ -189,7 +190,7 @@ pub fn save_private_key_pem(key: &PrivateKey, path: &Path, passphrase: Option<&s
     }
 
     // Save encrypted or unencrypted PKCS#8 PEM
-    let pem: String = if let Some(pass) = passphrase {
+    let pem: Zeroizing<String> = if let Some(pass) = passphrase {
         // Encrypt with passphrase using PBKDF2 + AES-256-CBC (compatible with OpenSSL)
         let mut salt = [0u8; 16];
         rand::rngs::OsRng.fill_bytes(&mut salt);
@@ -203,28 +204,101 @@ pub fn save_private_key_pem(key: &PrivateKey, path: &Path, passphrase: Option<&s
         let encrypted = pk_info
             .encrypt_with_params(pbes2_params, pass.as_bytes())
             .map_err(|e| XyrisError::KeyParsing(e.to_string()))?;
-        (*encrypted
-            .to_pem("ENCRYPTED PRIVATE KEY", LineEnding::LF)
-            .map_err(|e: pkcs8::der::Error| XyrisError::KeyParsing(e.to_string()))?)
-        .to_string()
+        Zeroizing::new(
+            (*encrypted
+                .to_pem("ENCRYPTED PRIVATE KEY", LineEnding::LF)
+                .map_err(|e: pkcs8::der::Error| XyrisError::KeyParsing(e.to_string()))?)
+            .to_string(),
+        )
     } else {
         // Save unencrypted PKCS#8 PEM
         let pem_str = pk_info
             .to_pem(LineEnding::LF)
             .map_err(|e: pkcs8::der::Error| XyrisError::KeyParsing(e.to_string()))?;
-        pem_str.to_string()
+        Zeroizing::new(pem_str.to_string())
     };
-    fs::write(path, pem)?;
-    // Private key file: owner-only access on Unix.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
+    write_private_file_atomic(path, pem.as_bytes())?;
     Ok(())
+}
+
+/// Write `bytes` to a `0600` (on Unix) temporary sibling created with `O_EXCL`,
+/// `sync_all`, and atomically rename into `path` so private key material is
+/// never world-readable for even a brief window.
+fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "key".to_string());
+    let mut created: Option<(PathBuf, fs::File)> = None;
+    for _ in 0..16 {
+        let mut suffix = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut suffix);
+        let tmp_name = format!(".{}.tmp{}", file_name, hex::encode(suffix));
+        let candidate = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+            _ => PathBuf::from(tmp_name),
+        };
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (tmp_path, mut file) =
+        created.ok_or_else(|| XyrisError::Crypto("could not create temp key file".into()))?;
+    let outcome = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if outcome.is_err() {
+        fs::remove_file(&tmp_path).ok();
+    }
+    outcome
 }
 
 pub fn save_public_key_pem(key: &PublicKey, path: &Path) -> Result<()> {
     fs::write(path, key.to_pem()?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn save_private_key_pem_is_atomic_and_owner_only() {
+        let dir = tempdir().unwrap();
+        let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+        let key_path = dir.path().join("cajonera_rsa_key");
+        save_private_key_pem(&priv_key, &key_path, Some("strong-pass")).unwrap();
+        assert!(key_path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let entries: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["cajonera_rsa_key"]);
+        let loaded = PrivateKey::load(&key_path, Some("strong-pass")).unwrap();
+        assert_eq!(loaded.size(), priv_key.size());
+    }
 }

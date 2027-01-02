@@ -88,7 +88,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::columns::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible(), tx.scale());
     changed |= crate::views::shell::media_preview::poll(state, tx);
-    changed |= poll_secret_expiry(state);
+    changed |= poll_secret_expiry(state, tx);
     changed |= crate::files_drag::poll(state, tx);
     changed |= crate::views::shell::sidebar_sections::poll_spring(state, tx);
     if state
@@ -407,7 +407,7 @@ pub(crate) fn apply_theme(state: &mut AppState) {
 /// Lock Secret Folder panes whose idle or absolute timeout elapsed.
 /// Activity is recorded on navigation/open in the pane; the engine's
 /// own clocks are deliberately generous (see `secret::unlock_session`).
-fn poll_secret_expiry(state: &mut AppState) -> bool {
+fn poll_secret_expiry(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.secret_activity.is_empty() {
         return false;
     }
@@ -444,6 +444,14 @@ fn poll_secret_expiry(state: &mut AppState) -> bool {
             crate::i18n::t("secret.locked_timeout"),
         );
         changed = true;
+    }
+    // An idle window does not poll by itself, which is when the session must end.
+    let next = state
+        .secret_activity
+        .values()
+        .map(|activity| (activity.last_activity + idle).min(activity.unlocked_at + absolute));
+    if let Some(next) = next.min() {
+        tx.wake_after(next.saturating_duration_since(now));
     }
     changed
 }
@@ -1607,8 +1615,8 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
             Some(files) => files.files_mut().thumb_scan_due_preserving(scale, pinned),
             None => continue,
         };
-        // The files of an archive are not on disk.
-        if !due || state.is_archive_pane(pane) {
+        // The files of an archive or an unlocked Secret Folder are not on disk.
+        if !due || state.is_archive_pane(pane) || state.pane_is_secret(pane) {
             continue;
         }
         let (class, wanted, cancel_stale) = match state.files.get_mut(&pane) {
@@ -1685,7 +1693,7 @@ fn request_visible_search_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool 
     let Some(pane) = state.active_pane_id() else {
         return false;
     };
-    if !tx.window_visible() {
+    if !tx.window_visible() || state.pane_is_secret(pane) {
         return false;
     }
     let Some(search) = state.search.as_mut() else {
@@ -1795,6 +1803,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     };
     if entry.kind != cajonera_core::EntryKind::File
         || state.is_archive_pane(pane)
+        || state.pane_is_secret(pane)
         || !crate::views::files::has_thumbnail(entry)
     {
         return false;

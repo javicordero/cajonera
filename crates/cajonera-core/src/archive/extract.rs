@@ -245,7 +245,10 @@ pub fn extract(request: ExtractRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     job.progress.current.clone_from(&request.archive);
     job.emit(true);
 
-    let result = job.run();
+    let result = match crate::secret::check_destination(&request.destination) {
+        Ok(()) => job.run(),
+        Err(path) => Err(ArchiveError::SecretFolder(path)),
+    };
     let cancelled = matches!(result, Err(ArchiveError::Cancelled)) || job.ctx.cancel.is_cancelled();
     let failed = result.is_err();
     if let Err(error) = result
@@ -614,7 +617,10 @@ impl Extractor<'_, '_> {
             let path = validate_destination_path(&parent, Path::new(name))?;
             let new = match fs::create_dir(&path) {
                 Ok(()) => true,
-                Err(_) if path.is_dir() => false,
+                Err(_) if path.is_dir() => {
+                    crate::secret::check_destination(&path).map_err(ArchiveError::SecretFolder)?;
+                    false
+                }
                 Err(error) => return Err(io_error(&path, error)),
             };
             self.taken.insert(same_place(&path));

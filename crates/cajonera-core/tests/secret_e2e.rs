@@ -38,7 +38,7 @@ fn wait_for(
                     return seen;
                 }
             }
-            Err(_) => panic!("core event channel closed; saw {seen:?}"),
+            Err(error) => panic!("waiting for core event failed: {error}; saw {seen:?}"),
         }
     }
 }
@@ -220,7 +220,9 @@ fn secret_folder_lifecycle_through_core_commands() {
         .flatten()
         .collect();
     assert!(
-        hit_paths.iter().any(|p| p.ends_with("sub/clip.mp4")),
+        hit_paths
+            .iter()
+            .any(|p| std::path::Path::new(p).ends_with("sub/clip.mp4")),
         "{hit_paths:?}"
     );
 
@@ -256,13 +258,17 @@ fn secret_folder_lifecycle_through_core_commands() {
     assert!(cached_name.ends_with(".mp4"), "{cached_name}");
     assert!(cached.starts_with(cache.join("secret")), "{cached:?}");
 
-    // 6b. Open With a missing application fails cleanly; the session's
-    // cache file stays (still owned by the session, never handed out).
+    // 6b. Windows opens an interactive system chooser regardless of desktop_id.
+    // Exercise the failure path there with a missing entry instead.
+    #[cfg(windows)]
+    let missing = PathBuf::from("missing.txt");
+    #[cfg(not(windows))]
+    let missing = PathBuf::from("notes.txt");
     core.commands
         .send(Command::SecretOpenEntry {
             pane,
             root: vault.clone(),
-            original: PathBuf::from("notes.txt"),
+            original: missing,
             preview: false,
             app: Some(cajonera_core::SecretAppChoice {
                 desktop_id: "no-such-app-xyz.desktop".to_string(),
