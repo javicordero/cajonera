@@ -1199,6 +1199,7 @@ impl FilesPane {
                         entry.icon = icon;
                     }
                     entry.meta = update.meta;
+                    entry.extra = update.extra;
                 }
             }
             return;
@@ -1227,6 +1228,7 @@ impl FilesPane {
                     entry.icon = icon;
                 }
                 entry.meta = update.meta;
+                entry.extra = update.extra;
                 if check_membership && !membership_changed {
                     membership_changed = was_match != self.filters.matches(entry);
                 }
@@ -1504,17 +1506,26 @@ impl FilesPane {
         self.files.details.sort_by = sort.by;
         self.files.details.sort_reverse = sort.reverse;
         let col = match sort.by {
-            SortBy::Name => details::ColumnId::Name,
-            SortBy::Size => details::ColumnId::Size,
-            SortBy::Type => details::ColumnId::Type,
-            SortBy::Modified => details::ColumnId::Modified,
+            SortBy::Name => Some(details::ColumnId::Name),
+            SortBy::Size => Some(details::ColumnId::Size),
+            SortBy::Type => Some(details::ColumnId::Type),
+            SortBy::Modified => Some(details::ColumnId::Modified),
+            SortBy::Extension
+            | SortBy::Created
+            | SortBy::Accessed
+            | SortBy::Permissions
+            | SortBy::Owner
+            | SortBy::Group => None,
         };
         let dir = if sort.reverse {
             rune_kit::SortDir::Descending
         } else {
             rune_kit::SortDir::Ascending
         };
-        self.files.details.table.set_sort(col.id(), dir);
+        match col {
+            Some(col) => self.files.details.table.set_sort(col.id(), dir),
+            None => self.files.details.table.set_sort("", dir),
+        }
     }
 
     /// The current sort order.
@@ -3116,6 +3127,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         }
     }
 
@@ -4135,6 +4147,7 @@ mod tests {
             }),
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         }
     }
 
@@ -4288,6 +4301,7 @@ mod tests {
             }),
             icon: None,
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         }]);
         let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
         assert_eq!(names, ["a.png", "mystery"]);

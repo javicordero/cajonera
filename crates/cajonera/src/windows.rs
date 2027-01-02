@@ -1739,6 +1739,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Ready,
+                    extra: None,
                 }],
             );
             files.files_mut().selection.select_only(&path);
@@ -2065,6 +2066,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Ready,
+                    extra: None,
                 }],
             );
             files.files_mut().selection.select_only(&item_path);
@@ -2090,6 +2092,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Ready,
+                    extra: None,
                 }],
             );
             let note_path = folder_b.join("note.txt");

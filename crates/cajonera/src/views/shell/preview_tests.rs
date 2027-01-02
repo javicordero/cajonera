@@ -45,6 +45,7 @@ fn runtime(name: &str, text: &str, quick: bool) -> Runtime<AppState> {
             mime: None,
             icon: Default::default(),
             meta: MetaState::Ready,
+            extra: None,
         }
     };
     files.change_directory(

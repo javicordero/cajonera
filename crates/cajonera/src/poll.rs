@@ -2112,6 +2112,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Pending,
+            extra: None,
         }
     }
 
@@ -2222,6 +2223,7 @@ mod tests {
                     mime: None,
                     icon: None,
                     meta: cajonera_core::MetaState::Ready,
+                    extra: None,
                 }],
             },
         );
@@ -2784,6 +2786,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         };
         assert!(
             state

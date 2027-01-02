@@ -1874,6 +1874,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Pending,
+                    extra: None,
                 }],
             );
             let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
@@ -1934,6 +1935,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         }
     }
 

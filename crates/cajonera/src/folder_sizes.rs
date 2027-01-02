@@ -597,6 +597,7 @@ mod tests {
                 mime: None,
                 icon: Default::default(),
                 meta: MetaState::Ready,
+                extra: None,
             }],
         );
         files.files_mut().set_visible(0..1);
@@ -674,6 +675,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Ready,
+                    extra: None,
                 })
                 .collect(),
         );

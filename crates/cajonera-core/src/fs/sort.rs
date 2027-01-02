@@ -17,6 +17,8 @@ use super::cancel::Task;
 
 const NO_TIME_NS: i64 = i64::MIN;
 const NO_MIME_IDX: u16 = u16::MAX;
+const NO_STR_IDX: u16 = u16::MAX;
+const NO_PERMS: u32 = u32::MAX;
 
 fn pack_time_ns(t: Option<SystemTime>) -> i64 {
     let Some(t) = t else {
@@ -30,6 +32,29 @@ fn pack_time_ns(t: Option<SystemTime>) -> i64 {
         }
     };
     ns.clamp((i64::MIN + 1) as i128, i64::MAX as i128) as i64
+}
+
+/// Optional extended sort keys, stored in a parallel vec only when at least one
+/// entry in the listing provides extended metadata.
+#[derive(Clone, Copy, Debug)]
+struct SortExtra {
+    created_ns: i64,
+    accessed_ns: i64,
+    permissions: u32,
+    owner_idx: u16,
+    group_idx: u16,
+}
+
+impl Default for SortExtra {
+    fn default() -> Self {
+        Self {
+            created_ns: NO_TIME_NS,
+            accessed_ns: NO_TIME_NS,
+            permissions: NO_PERMS,
+            owner_idx: NO_STR_IDX,
+            group_idx: NO_STR_IDX,
+        }
+    }
 }
 
 /// 32-byte Copy sort key referencing a flat name arena and deduplicated MIME table.
@@ -53,8 +78,11 @@ struct SortRow {
 #[derive(Clone, Debug, Default)]
 pub struct SortTable {
     rows: Vec<SortRow>,
+    extras: Vec<SortExtra>,
     names: Vec<u8>,
     mimes: Vec<SharedStr>,
+    owners: Vec<SharedStr>,
+    groups: Vec<SharedStr>,
 }
 
 impl SortTable {
@@ -72,23 +100,40 @@ impl SortTable {
 
     pub fn shrink_to_fit(&mut self) {
         self.rows.shrink_to_fit();
+        self.extras.shrink_to_fit();
         self.names.shrink_to_fit();
         self.mimes.shrink_to_fit();
+        self.owners.shrink_to_fit();
+        self.groups.shrink_to_fit();
+    }
+
+    fn intern_str(table: &mut Vec<SharedStr>, value: Option<&SharedStr>) -> u16 {
+        let Some(value) = value else {
+            return NO_STR_IDX;
+        };
+        if let Some(pos) = table.iter().position(|m| m == value) {
+            return pos as u16;
+        }
+        if table.len() >= NO_STR_IDX as usize {
+            return NO_STR_IDX;
+        }
+        let idx = table.len() as u16;
+        table.push(value.clone());
+        idx
     }
 
     fn intern_mime(&mut self, mime: Option<&SharedStr>) -> u16 {
-        let Some(mime) = mime else {
-            return NO_MIME_IDX;
-        };
-        if let Some(pos) = self.mimes.iter().position(|m| m == mime) {
-            return pos as u16;
+        Self::intern_str(&mut self.mimes, mime)
+    }
+
+    fn pack_extra(&mut self, extra: &crate::model::EntryExtra) -> SortExtra {
+        SortExtra {
+            created_ns: pack_time_ns(extra.created),
+            accessed_ns: pack_time_ns(extra.accessed),
+            permissions: extra.permissions.unwrap_or(NO_PERMS),
+            owner_idx: Self::intern_str(&mut self.owners, extra.owner.as_ref()),
+            group_idx: Self::intern_str(&mut self.groups, extra.group.as_ref()),
         }
-        if self.mimes.len() >= NO_MIME_IDX as usize {
-            return NO_MIME_IDX;
-        }
-        let idx = self.mimes.len() as u16;
-        self.mimes.push(mime.clone());
-        idx
     }
 
     pub fn push_entry(&mut self, entry: &FileEntry) {
@@ -116,6 +161,16 @@ impl SortTable {
             kind: entry.kind,
             has_size: entry.size.is_some(),
         });
+        if let Some(extra) = entry.extra.as_deref() {
+            if self.extras.len() + 1 < self.rows.len() {
+                self.extras
+                    .resize(self.rows.len() - 1, SortExtra::default());
+            }
+            let packed = self.pack_extra(extra);
+            self.extras.push(packed);
+        } else if !self.extras.is_empty() {
+            self.extras.push(SortExtra::default());
+        }
     }
 
     pub fn extend_entries(&mut self, entries: &[FileEntry]) {
@@ -141,6 +196,14 @@ impl SortTable {
             row.size_val = update.size.unwrap_or(0);
             row.modified_ns = pack_time_ns(update.modified);
             row.mime_idx = mime_idx;
+            if let Some(extra) = update.extra.as_deref() {
+                if self.extras.len() < self.rows.len() {
+                    self.extras.resize(self.rows.len(), SortExtra::default());
+                }
+                self.extras[idx] = self.pack_extra(extra);
+            } else if let Some(slot) = self.extras.get_mut(idx) {
+                *slot = SortExtra::default();
+            }
         }
     }
 
@@ -157,6 +220,31 @@ impl SortTable {
             None
         } else {
             self.mimes.get(row.mime_idx as usize).map(SharedStr::as_str)
+        }
+    }
+
+    #[inline]
+    fn extra(&self, idx: usize) -> Option<&SortExtra> {
+        self.extras.get(idx)
+    }
+
+    #[inline]
+    fn owner_str(&self, idx: usize) -> Option<&str> {
+        let owner_idx = self.extra(idx)?.owner_idx;
+        if owner_idx == NO_STR_IDX {
+            None
+        } else {
+            self.owners.get(owner_idx as usize).map(SharedStr::as_str)
+        }
+    }
+
+    #[inline]
+    fn group_str(&self, idx: usize) -> Option<&str> {
+        let group_idx = self.extra(idx)?.group_idx;
+        if group_idx == NO_STR_IDX {
+            None
+        } else {
+            self.groups.get(group_idx as usize).map(SharedStr::as_str)
         }
     }
 }
@@ -343,6 +431,31 @@ where
     indices
 }
 
+/// Extract the file extension bytes from a file name (matching `Path::extension`).
+/// Dotfiles without a second dot (like `.gitignore`) return `None`.
+#[inline]
+fn extension_bytes(name: &[u8]) -> Option<&[u8]> {
+    let dot = name.iter().rposition(|&b| b == b'.')?;
+    if dot == 0 {
+        return None;
+    }
+    Some(&name[dot + 1..])
+}
+
+/// Compare optional byte slices ASCII case-insensitively.
+/// `None` sorts last in both directions; equal keys fall through to the stable name tiebreak.
+fn compare_optional_ci_bytes(a: Option<&[u8]>, b: Option<&[u8]>, reverse: bool) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let ord = cmp_ignore_ascii_case(a, b);
+            if reverse { ord.reverse() } else { ord }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
 fn compare_entries(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
     let primary = {
         if spec.dirs_first {
@@ -369,6 +482,24 @@ fn compare_entries(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
             SortBy::Type => compare_optional(
                 a.mime.as_ref().map(|m| m.mime.as_str()),
                 b.mime.as_ref().map(|m| m.mime.as_str()),
+                spec.reverse,
+            ),
+            SortBy::Extension => compare_optional_ci_bytes(
+                extension_bytes(a.name().as_encoded_bytes()),
+                extension_bytes(b.name().as_encoded_bytes()),
+                spec.reverse,
+            ),
+            SortBy::Created => compare_optional(a.created(), b.created(), spec.reverse),
+            SortBy::Accessed => compare_optional(a.accessed(), b.accessed(), spec.reverse),
+            SortBy::Permissions => compare_optional(a.permissions(), b.permissions(), spec.reverse),
+            SortBy::Owner => compare_optional_ci_bytes(
+                a.owner().map(str::as_bytes),
+                b.owner().map(str::as_bytes),
+                spec.reverse,
+            ),
+            SortBy::Group => compare_optional_ci_bytes(
+                a.group().map(str::as_bytes),
+                b.group().map(str::as_bytes),
                 spec.reverse,
             ),
         }
@@ -411,6 +542,54 @@ fn compare_rows(table: &SortTable, ia: usize, ib: usize, spec: SortSpec) -> Orde
             spec.reverse,
         ),
         SortBy::Type => compare_optional(table.mime_str(a), table.mime_str(b), spec.reverse),
+        SortBy::Extension => compare_optional_ci_bytes(
+            extension_bytes(table.name_bytes(a)),
+            extension_bytes(table.name_bytes(b)),
+            spec.reverse,
+        ),
+        SortBy::Created => compare_optional(
+            table
+                .extra(ia)
+                .filter(|e| e.created_ns != NO_TIME_NS)
+                .map(|e| e.created_ns),
+            table
+                .extra(ib)
+                .filter(|e| e.created_ns != NO_TIME_NS)
+                .map(|e| e.created_ns),
+            spec.reverse,
+        ),
+        SortBy::Accessed => compare_optional(
+            table
+                .extra(ia)
+                .filter(|e| e.accessed_ns != NO_TIME_NS)
+                .map(|e| e.accessed_ns),
+            table
+                .extra(ib)
+                .filter(|e| e.accessed_ns != NO_TIME_NS)
+                .map(|e| e.accessed_ns),
+            spec.reverse,
+        ),
+        SortBy::Permissions => compare_optional(
+            table
+                .extra(ia)
+                .filter(|e| e.permissions != NO_PERMS)
+                .map(|e| e.permissions),
+            table
+                .extra(ib)
+                .filter(|e| e.permissions != NO_PERMS)
+                .map(|e| e.permissions),
+            spec.reverse,
+        ),
+        SortBy::Owner => compare_optional_ci_bytes(
+            table.owner_str(ia).map(str::as_bytes),
+            table.owner_str(ib).map(str::as_bytes),
+            spec.reverse,
+        ),
+        SortBy::Group => compare_optional_ci_bytes(
+            table.group_str(ia).map(str::as_bytes),
+            table.group_str(ib).map(str::as_bytes),
+            spec.reverse,
+        ),
     };
     primary.then_with(|| name_bytes_cmp(table.name_bytes(a), table.name_bytes(b), spec.natural))
 }
@@ -467,6 +646,7 @@ mod tests {
             } else {
                 MetaState::Pending
             },
+            extra: None,
         }
     }
 
@@ -686,5 +866,84 @@ mod tests {
         assert!(sort_order_checked(&entries, SortSpec::default(), &task).is_some());
         guard.supersede(Generation(2));
         assert!(sort_order_checked(&entries, SortSpec::default(), &task).is_none());
+    }
+
+    #[test]
+    fn extension_sort_groups_case_insensitively_and_puts_none_last() {
+        let entries = vec![
+            entry(0, "z.txt", EntryKind::File, Some(1), None, None),
+            entry(1, "a.RS", EntryKind::File, Some(1), None, None),
+            entry(2, "Makefile", EntryKind::File, Some(1), None, None),
+            entry(3, ".gitignore", EntryKind::File, Some(1), None, None),
+            entry(4, "b.md", EntryKind::File, Some(1), None, None),
+            entry(5, "c.rs", EntryKind::File, Some(1), None, None),
+        ];
+        let asc = sort_order(&entries, spec(SortBy::Extension, false, false));
+        assert_eq!(
+            names(&entries, &asc),
+            ["b.md", "a.RS", "c.rs", "z.txt", ".gitignore", "Makefile"]
+        );
+        let desc = sort_order(&entries, spec(SortBy::Extension, false, true));
+        assert_eq!(
+            names(&entries, &desc),
+            ["z.txt", "a.RS", "c.rs", "b.md", ".gitignore", "Makefile"]
+        );
+    }
+
+    #[test]
+    fn extra_metadata_sorts_match_between_entries_and_sort_table() {
+        use crate::model::EntryExtra;
+        let ts = |secs| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        let mut entries = vec![
+            entry(0, "alpha", EntryKind::File, Some(1), None, None),
+            entry(1, "beta", EntryKind::File, Some(1), None, None),
+            entry(2, "gamma", EntryKind::File, Some(1), None, None),
+        ];
+        entries[0].extra = Some(Box::new(EntryExtra {
+            created: ts(300),
+            accessed: ts(10),
+            permissions: Some(0o644),
+            owner: Some("zoe".into()),
+            group: Some("staff".into()),
+        }));
+        entries[1].extra = Some(Box::new(EntryExtra {
+            created: ts(100),
+            accessed: ts(30),
+            permissions: Some(0o755),
+            owner: Some("alice".into()),
+            group: Some("admin".into()),
+        }));
+        // gamma has no extra metadata -> always sorts last
+
+        let mut table = SortTable::default();
+        table.extend_entries(&entries);
+        let guard = TaskGuard::new();
+        let task = guard.begin(Generation(1));
+
+        for (by, reverse, expected) in [
+            (SortBy::Created, false, ["beta", "alpha", "gamma"]),
+            (SortBy::Created, true, ["alpha", "beta", "gamma"]),
+            (SortBy::Accessed, false, ["alpha", "beta", "gamma"]),
+            (SortBy::Accessed, true, ["beta", "alpha", "gamma"]),
+            (SortBy::Permissions, false, ["alpha", "beta", "gamma"]),
+            (SortBy::Permissions, true, ["beta", "alpha", "gamma"]),
+            (SortBy::Owner, false, ["beta", "alpha", "gamma"]),
+            (SortBy::Owner, true, ["alpha", "beta", "gamma"]),
+            (SortBy::Group, false, ["beta", "alpha", "gamma"]),
+            (SortBy::Group, true, ["alpha", "beta", "gamma"]),
+        ] {
+            let s = spec(by, false, reverse);
+            let from_entries = sort_order(&entries, s);
+            let from_table = sort_table_checked(&table, s, &task).unwrap();
+            assert_eq!(
+                names(&entries, &from_entries),
+                expected,
+                "{by:?} rev={reverse}"
+            );
+            assert_eq!(
+                from_table, from_entries,
+                "table mismatch for {by:?} rev={reverse}"
+            );
+        }
     }
 }

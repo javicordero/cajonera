@@ -434,6 +434,7 @@ pub fn build_virtual_dir(
             mime,
             icon: crate::model::SharedStr::from(icon),
             meta: MetaState::Ready,
+            extra: None,
         });
         next_id = next_id.saturating_add(1);
     }

@@ -22,6 +22,7 @@ fn listed(id: u32, path: &Path, kind: EntryKind) -> FileEntry {
         mime: None,
         icon: Default::default(),
         meta: MetaState::Ready,
+        extra: None,
     }
 }
 

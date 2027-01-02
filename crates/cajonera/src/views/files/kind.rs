@@ -421,6 +421,7 @@ mod tests {
             }),
             icon: Default::default(),
             meta: MetaState::Ready,
+            extra: None,
         }
     }
 

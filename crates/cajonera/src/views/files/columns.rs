@@ -698,6 +698,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         };
         let mut columns = state(3, at(&["a"]));
         columns.navigate(&at(&["a", "b"]), Some(vec![entry.clone()]));

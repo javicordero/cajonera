@@ -237,7 +237,18 @@ setting_enum! {
 
 setting_enum! {
     /// Sort key for new panes.
-    SortKey { Name => "name", Size => "size", Type => "type", Modified => "modified" } default Name
+    SortKey {
+        Name => "name",
+        Size => "size",
+        Type => "type",
+        Modified => "modified",
+        Extension => "extension",
+        Created => "created",
+        Accessed => "accessed",
+        Permissions => "permissions",
+        Owner => "owner",
+        Group => "group",
+    } default Name
 }
 
 setting_enum! {

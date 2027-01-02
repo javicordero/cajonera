@@ -801,6 +801,7 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             mime: None,
             icon: Default::default(),
             meta: MetaState::Pending,
+            extra: None,
         };
         let update = cajonera_core::fs::fill_entry(&entry);
         entry.size = update.size;
@@ -808,6 +809,7 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
         entry.mime = update.mime;
         entry.icon = update.icon.unwrap_or_default();
         entry.meta = update.meta;
+        entry.extra = update.extra;
         entries.push(entry);
     }
     entries.sort_by(|a, b| {

@@ -12,7 +12,9 @@ use crate::clean::{
     DuplicateCheck, DuplicateChoice, DuplicateProgress, DuplicateSet, DuplicateSummary, HeavyItem,
 };
 use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
-use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
+use crate::model::{
+    DirStats, EntryExtra, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec,
+};
 use crate::search::{GlobalIndexStatus, GlobalSearchQuery, GlobalSearchResult};
 use crate::undo::{UndoDirection, UndoHistory, UndoOutcome, UndoStepId};
 
@@ -107,6 +109,7 @@ pub struct MetaUpdate {
     pub mime: Option<MimeInfo>,
     pub icon: Option<crate::model::SharedStr>,
     pub meta: MetaState,
+    pub extra: Option<Box<EntryExtra>>,
 }
 
 #[derive(Clone, Debug)]

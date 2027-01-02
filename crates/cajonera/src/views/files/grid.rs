@@ -1763,6 +1763,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: MetaState::Ready,
+            extra: None,
         }
     }
 
@@ -2063,6 +2064,7 @@ mod tests {
             }),
             icon: Default::default(),
             meta: MetaState::Ready,
+            extra: None,
         }
     }
 
@@ -2228,6 +2230,7 @@ mod tests {
                         mime: None,
                         icon: Default::default(),
                         meta: MetaState::Ready,
+                        extra: None,
                     },
                     FileEntry {
                         id: 2,
@@ -2247,6 +2250,7 @@ mod tests {
                         mime: None,
                         icon: Default::default(),
                         meta: MetaState::Ready,
+                        extra: None,
                     },
                 ];
                 state.folder_icons.insert(custom.clone(), sample_pixels());

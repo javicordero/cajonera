@@ -172,6 +172,7 @@ fn list(
                         entry.modified = update.modified;
                         entry.mime = update.mime;
                         entry.meta = update.meta;
+                        entry.extra = update.extra;
                         if let Some(icon) = update.icon {
                             entry.icon = icon;
                         }

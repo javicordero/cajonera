@@ -134,6 +134,7 @@ impl From<SearchMatch> for SearchHit {
                 mime: None,
                 icon: None,
                 meta: crate::model::MetaState::Ready,
+                extra: None,
             }),
             path: hit.path,
             name: hit.name,

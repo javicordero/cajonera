@@ -856,6 +856,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
+            extra: None,
         }
     }
 

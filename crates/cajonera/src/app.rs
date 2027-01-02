@@ -181,6 +181,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Pending,
+                    extra: None,
                 })
                 .collect();
             state
@@ -246,6 +247,7 @@ mod tests {
                 mime: None,
                 icon: Default::default(),
                 meta: MetaState::Pending,
+                extra: None,
             }];
             let files = state.files_pane_mut();
             files.change_directory(root.clone(), entries);
@@ -333,6 +335,7 @@ mod tests {
                     mime: None,
                     icon: Default::default(),
                     meta: MetaState::Pending,
+                    extra: None,
                 })
                 .collect();
             let files = state.files_pane_mut();

@@ -185,6 +185,20 @@ fn sort_items(trash: &mut Trash) {
             }
             cajonera_core::SortBy::Modified => a.item.time_deleted.cmp(&b.item.time_deleted),
             cajonera_core::SortBy::Type => entry_type_label(a).cmp(&entry_type_label(b)),
+            cajonera_core::SortBy::Extension => {
+                let ext = |name: &std::ffi::OsStr| {
+                    std::path::Path::new(name)
+                        .extension()
+                        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default()
+                };
+                ext(&a.item.name).cmp(&ext(&b.item.name))
+            }
+            cajonera_core::SortBy::Created
+            | cajonera_core::SortBy::Accessed
+            | cajonera_core::SortBy::Permissions
+            | cajonera_core::SortBy::Owner
+            | cajonera_core::SortBy::Group => std::cmp::Ordering::Equal,
         };
         let ord = ord.then_with(|| a.item.id.cmp(&b.item.id));
         if reverse { ord.reverse() } else { ord }

@@ -324,6 +324,7 @@ pub(crate) fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
         mime: None,
         icon: Default::default(),
         meta: MetaState::Pending,
+        extra: None,
     }
 }
 
@@ -535,6 +536,7 @@ fn look(paths: Vec<PathBuf>) -> Look {
                     entry.mime = update.mime;
                     entry.icon = update.icon.unwrap_or_default();
                     entry.meta = update.meta;
+                    entry.extra = update.extra;
                     Found::Here(Box::new(entry))
                 }
                 Err(error)

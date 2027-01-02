@@ -338,6 +338,7 @@ mod tests {
             mime: None,
             icon: Default::default(),
             meta: MetaState::Pending,
+            extra: None,
         }
     }
 
@@ -493,6 +494,7 @@ mod tests {
             mime: None,
             icon: None,
             meta: MetaState::Ready,
+            extra: None,
         }]);
         assert_eq!(pane.entries().len(), 1);
         pane.change_filter(SetSize(Some(SizeFilter::Empty)), &TagLibrary::default());
