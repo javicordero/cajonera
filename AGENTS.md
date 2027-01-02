@@ -121,10 +121,11 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   puertas de arriba.
 - Añade archivos por ruta; no uses `git add -A` ni incluyas cambios de otros
   agentes. Mantén los commits de documentación separados de los de código.
-- No firmes como Claude: ni `Co-Authored-By` de Claude en los commits ni
-  «Generated with Claude Code» en commits, PR o notas de versión, tampoco al
-  reutilizar o fusionar mensajes que ya lo lleven. Conserva a los coautores
-  humanos.
+- No firmes ni atribuyas coautoría a ningún agente o modelo de IA: ni
+  `Co-Authored-By` (Claude, Cursor, Grok, Codex, Gemini, bots o agentes
+  automáticos) en los commits ni «Generated with …» en commits, PR o notas
+  de versión, tampoco al reutilizar o fusionar mensajes que ya lo lleven.
+  Conserva solo a los coautores humanos.
 
 ## Pendientes conocidos
 
