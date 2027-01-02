@@ -58,7 +58,10 @@ jobs:
         run: |
           set -euo pipefail
           test -x result/bin/cajonera
+          test -x result/bin/.cajonera-wrapped
           test -f result/share/applications/cajonera.desktop
           test -f result/share/polkit-1/actions/org.cajonera.fileops.policy
           test -f result/share/icons/hicolor/scalable/apps/cajonera.svg
           grep -F "LD_LIBRARY_PATH" result/bin/cajonera
+          grep -F "CAJONERA_EXE" result/bin/cajonera
+          grep -F "/bin/.cajonera-wrapped" result/share/polkit-1/actions/org.cajonera.fileops.policy

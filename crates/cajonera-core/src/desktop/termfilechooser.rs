@@ -106,11 +106,33 @@ pub fn restore() -> io::Result<()> {
 /// The program other parts of the desktop should start for Cajonera.
 #[cfg(target_os = "linux")]
 pub(super) fn program() -> io::Result<PathBuf> {
+    resolve_program(
+        std::env::var_os("APPIMAGE").as_deref(),
+        std::env::var_os("CAJONERA_EXE").as_deref(),
+        std::env::current_exe,
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_program(
+    appimage: Option<&std::ffi::OsStr>,
+    wrapper: Option<&std::ffi::OsStr>,
+    current_exe: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
     // An AppImage runs from a mount that disappears on exit: point at the image itself.
-    match std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()) {
-        Some(image) => Ok(PathBuf::from(image)),
-        None => std::env::current_exe(),
+    if let Some(image) = appimage.filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(image));
     }
+    // Wrapped installs (such as Nix's makeWrapper) run a hidden binary whose
+    // current_exe() bypasses the wrapper's runtime environment.
+    if let Some(exe) = wrapper
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+    {
+        return Ok(exe);
+    }
+    current_exe()
 }
 
 #[cfg(target_os = "linux")]
@@ -686,5 +708,39 @@ mod tests {
             .as_deref(),
             Some("gtk")
         );
+    }
+
+    #[test]
+    fn resolve_program_prefers_appimage_then_existing_wrapper_then_current_exe() {
+        let temp = tempfile::tempdir().unwrap();
+        let wrapper = temp.path().join("cajonera");
+        fs::write(&wrapper, "#!/bin/sh\n").unwrap();
+        let fallback = temp.path().join(".cajonera-wrapped");
+        let appimage = temp.path().join("Cajonera.AppImage");
+
+        let resolved = resolve_program(
+            Some(appimage.as_os_str()),
+            Some(wrapper.as_os_str()),
+            || Ok(fallback.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, appimage);
+
+        let resolved =
+            resolve_program(None, Some(wrapper.as_os_str()), || Ok(fallback.clone())).unwrap();
+        assert_eq!(resolved, wrapper);
+
+        let missing = temp.path().join("missing-wrapper");
+        let resolved =
+            resolve_program(None, Some(missing.as_os_str()), || Ok(fallback.clone())).unwrap();
+        assert_eq!(resolved, fallback);
+
+        let resolved = resolve_program(
+            None,
+            Some(std::ffi::OsStr::new("relative/cajonera")),
+            || Ok(fallback.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, fallback);
     }
 }

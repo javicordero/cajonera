@@ -97,17 +97,22 @@ rustPlatform.buildRustPackage {
     install -Dm644 packaging/linux/org.cajonera.fileops.policy \
       $out/share/polkit-1/actions/org.cajonera.fileops.policy
     substituteInPlace $out/share/polkit-1/actions/org.cajonera.fileops.policy \
-      --replace-fail /usr/bin/cajonera $out/bin/cajonera
+      --replace-fail /usr/bin/cajonera $out/bin/.cajonera-wrapped
 
     install -Dm644 LICENSE $out/share/licenses/cajonera/LICENSE
 
     wrapProgram $out/bin/cajonera \
+      --set CAJONERA_EXE $out/bin/cajonera \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs} \
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${gstPluginPath} \
       --prefix XDG_DATA_DIRS : $out/share \
       --prefix PATH : ${lib.makeBinPath [ ffmpeg xdg-utils ]} \
       --set-default XKB_CONFIG_ROOT ${xkeyboard_config}/share/X11/xkb
   '';
+
+  passthru = {
+    inherit runtimeLibs gstPluginPath;
+  };
 
   meta = {
     description = "Native file manager built with Rust and Rune";

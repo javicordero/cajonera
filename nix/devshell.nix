@@ -1,4 +1,5 @@
 {
+  lib,
   mkShell,
   cajonera,
   rustc,
@@ -7,11 +8,9 @@
   clippy,
   rust-analyzer,
   rustPlatform,
-  pkg-config,
-  libxkbcommon,
-  wayland,
-  vulkan-loader,
-  libGL,
+  ffmpeg,
+  xdg-utils,
+  xkeyboard_config,
 }:
 
 mkShell {
@@ -22,11 +21,11 @@ mkShell {
     rustfmt
     clippy
     rust-analyzer
-    pkg-config
-    libxkbcommon
-    wayland
-    vulkan-loader
-    libGL
+    ffmpeg
+    xdg-utils
   ];
   RUST_SRC_PATH = rustPlatform.rustLibSrc;
+  LD_LIBRARY_PATH = lib.makeLibraryPath cajonera.runtimeLibs;
+  GST_PLUGIN_SYSTEM_PATH_1_0 = cajonera.gstPluginPath;
+  XKB_CONFIG_ROOT = "${xkeyboard_config}/share/X11/xkb";
 }
