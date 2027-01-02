@@ -244,6 +244,7 @@ pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
     if finished.is_empty() {
         return false;
     }
+    let mut stale_files = Vec::new();
     for (target, result) in finished {
         match result.unwrap_or_else(|e| Err(e.to_string())) {
             Ok(file_name) => match target {
@@ -269,16 +270,38 @@ pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
                                 pixels.map(crate::views::sidebar::RowIcon);
                         }
                     } else {
-                        cleanup_unreferenced_files(s, &[file_name]);
+                        stale_files.push(file_name);
                     }
                 }
             },
-            Err(error) => s.push_toast(
-                ToastLevel::Error,
-                format!("{}: {error}", t("ops.icon_invalid")),
-            ),
+            Err(error) => {
+                let show_error = match target {
+                    IconJobTarget::Direct(_) => true,
+                    IconJobTarget::NameDialog(token) => {
+                        let matches_dialog = s
+                            .shell
+                            .overlays
+                            .name_dialog
+                            .as_ref()
+                            .is_some_and(|d| d.pending_image_token == Some(token));
+                        if matches_dialog
+                            && let Some(dialog) = s.shell.overlays.name_dialog.as_mut()
+                        {
+                            dialog.pending_image_token = None;
+                        }
+                        matches_dialog
+                    }
+                };
+                if show_error {
+                    s.push_toast(
+                        ToastLevel::Error,
+                        format!("{}: {error}", t("ops.icon_invalid")),
+                    );
+                }
+            }
         }
     }
+    cleanup_unreferenced_files(s, &stale_files);
     true
 }
 
@@ -301,14 +324,7 @@ fn apply_icon(s: &mut AppState, key: &str, file_name: String) -> bool {
             if let Some(old) = replaced
                 && old != file_name
             {
-                let still_referenced = file
-                    .config()
-                    .icon_overrides
-                    .referenced_files()
-                    .contains(old.as_str());
-                if !still_referenced && let Some(dir) = icons_dir(s) {
-                    let _ = std::fs::remove_file(dir.join(&old));
-                }
+                cleanup_unreferenced_files(s, &[old]);
             }
             refresh_sidebar_icons(s);
             true
@@ -330,9 +346,10 @@ pub(crate) fn apply_file_or_reset(s: &mut AppState, key: &str, file_name: Option
     }
 }
 
-/// Delete any candidate files in `icons/` that are no longer referenced by `config.toml`.
+/// Delete any candidate files in `icons/` that are not referenced by `config.toml`,
+/// the open editor dialog, or any in-flight icon normalization job.
 pub(crate) fn cleanup_unreferenced_files(s: &AppState, candidates: &[String]) {
-    if candidates.is_empty() {
+    if candidates.is_empty() || !s.icon_jobs.is_empty() {
         return;
     }
     let Some(dir) = icons_dir(s) else {
@@ -342,10 +359,17 @@ pub(crate) fn cleanup_unreferenced_files(s: &AppState, candidates: &[String]) {
         .config
         .as_ref()
         .map(|file| file.config().icon_overrides.referenced_files());
+    let active_dialog_file = s
+        .shell
+        .overlays
+        .name_dialog
+        .as_ref()
+        .and_then(|d| d.custom_image_file.as_deref());
     for file_name in candidates {
-        let keep = referenced
-            .as_ref()
-            .is_some_and(|set| set.contains(file_name.as_str()));
+        let keep = active_dialog_file == Some(file_name.as_str())
+            || referenced
+                .as_ref()
+                .is_some_and(|set| set.contains(file_name.as_str()));
         if !keep {
             let _ = std::fs::remove_file(dir.join(file_name));
         }
