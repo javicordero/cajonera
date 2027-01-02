@@ -14,7 +14,13 @@ independently of the upstream repository state.
 
 ## Modified files (relative to upstream commit)
 
-- `src/fs/operations.rs` — the only modified source file.
+- `src/fs/operations.rs`
+- `src/db/metadata.rs`, `src/db/schema.rs`
+- `src/crypto/keys.rs`, `src/crypto/hybrid.rs`, `src/crypto/vmk.rs`
+- `src/lib.rs`, `Cargo.toml`
+- Removed: `src/ffi.rs` and `build.rs` (the C interface and its header), and
+  `src/db/migration.rs` (the v1 database migration). Cajonera uses neither.
+- Added: `LICENSE-MIT` and `LICENSE-APACHE`, from the upstream repository root.
 
 ## Behavioral changes
 
@@ -32,8 +38,45 @@ independently of the upstream repository state.
    - The vault row is updated to `decrypted` only on full success;
      cancelled or partially failed operations record `failed`.
 
-No format, schema, algorithm, or API changes. Per-file commit
-ordering is unchanged.
+3. Retrying a folder encryption:
+   - Directories a previous run hashed keep their name instead of being
+     hashed again.
+   - Files encrypted by a run that ended as `failed` still count as part of
+     the vault. Rows written by a decryption are told apart because their
+     original path is the stored name.
+   - A plaintext file never replaces the ciphertext of another one with the
+     same name; it is reported as failed.
+4. `hash_name_stem` names its algorithm (SipHash-1-3 with zero keys) instead
+   of relying on `DefaultHasher`, which may change between Rust versions.
+   The names are the same.
+5. Directories are only synced on Unix. Windows cannot open one as a file,
+   which made every encryption fail there.
+6. Symbolic links are restored on Windows too, where the system allows it.
+7. The additive `encrypted_headers` table in `src/db/schema.rs` stores a
+   SHA-256 digest of the first 128 encrypted bytes per node, including
+   part of the randomized wrapped key. Relocation requires all encrypted
+   files to match one recorded root by digest and stored path. Old records
+   without a digest require their original location. This lookup identifies
+   records only. File integrity is checked separately during decryption.
+8. Security hardening:
+   - Symlink targets are encrypted directly from memory (`encrypt_bytes_streaming`)
+     instead of writing plaintext to a predictable path in `/tmp`.
+   - `save_private_key_pem` writes atomically to a `0600` temp sibling
+     (`O_EXCL`, random suffix) and zeroizes the PEM buffer in memory.
+   - `open_with_derived_key` pre-creates new SQLCipher database files with
+     `0600` on Unix before opening them, eliminating the create-then-chmod
+     window.
+   - `decrypt_folder_impl` and `decrypt_atomic` use random-suffixed temp
+     siblings and fail closed if an expected plaintext SHA-256 cannot be
+     computed.
+   - `encrypt_file_streaming` / `decrypt_file_streaming` zeroize per-file
+     AES keys and plaintext chunk buffers and validate `wrapped_key_len`
+     against the RSA key modulus size before OAEP decryption.
+   - Note on `RUSTSEC-2023-0071` (`rsa 0.9`): the advisory applies only to
+     RSA PKCS#1 v1.5 decryption; this crate uses RSA-OAEP-SHA256
+     exclusively (zero PKCS#1 v1.5 usage).
+
+The encrypted file format is unchanged.
 
 ## Tests added or updated
 
@@ -49,9 +92,10 @@ in `ciphernest-core` — 97 passed; `ciphernest` binary builds.
 
 ## Cajonera-side manifest notes
 
-`Cargo.toml` is byte-identical to upstream. As a path dependency
-(not a workspace member) its `[profile.release]` settings are
-ignored by Cargo; only the `rlib` flavor is built for Cajonera.
+`Cargo.toml` builds only the `rlib`, drops the unused dependencies and the
+ignored `[profile]` sections, and picks the SQLCipher backend per platform:
+the Security framework on macOS and a static OpenSSL elsewhere, so that no
+package depends on the `libcrypto` of the system.
 The vendored sources were additionally passed through
 `cargo fmt` so Cajonera's `cargo fmt --all --check` gate covers
 them; that is formatting only, with no behavioral change beyond

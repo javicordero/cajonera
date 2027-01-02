@@ -16,6 +16,7 @@
 **Windows x64 (build and packaging target)**
 
 - rustup with the MSVC toolchain, the Visual Studio C++ build tools and the Windows SDK (its `rc.exe` embeds the executable icon when present).
+- A native Perl such as [Strawberry Perl](https://strawberryperl.com/), which builds the static OpenSSL behind the Secret Folders database. The Perl of Git Bash does not work; if it comes first in `PATH`, set `OPENSSL_SRC_PERL` to the native `perl.exe`. Linux also needs `perl`; macOS uses its Security framework instead of OpenSSL. The first build takes several minutes longer on Windows.
 - Inno Setup 6 for the per-user installer (`packaging/build-installer.ps1`).
 - Windows x64 build/package support exists alongside the Linux target, and native Windows validation is done; the primary product target remains Linux.
 
