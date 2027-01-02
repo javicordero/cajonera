@@ -772,6 +772,7 @@ fn list_disk_dir(
             mime,
             icon: SharedStr::from(icon),
             meta: MetaState::Ready,
+            extra: None,
         };
         result.push((listed, disk_path));
         next_id = next_id.saturating_add(1);
