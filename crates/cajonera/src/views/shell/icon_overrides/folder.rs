@@ -29,6 +29,68 @@ pub(crate) fn style(s: &AppState, path: &Path) -> FolderStyle {
     }
 }
 
+/// Stored hex color for `path`, when set.
+pub(crate) fn color_hex(s: &AppState, path: &Path) -> Option<String> {
+    let key = favorite_icon_key(path)?;
+    s.config
+        .as_ref()?
+        .config()
+        .icon_overrides
+        .get(&format!("color:{key}"))
+        .map(str::to_owned)
+}
+
+/// Stored badge icon id for `path`, when set.
+pub(crate) fn badge_id(s: &AppState, path: &Path) -> Option<String> {
+    let key = favorite_icon_key(path)?;
+    s.config
+        .as_ref()?
+        .config()
+        .icon_overrides
+        .get(&format!("badge:{key}"))
+        .map(str::to_owned)
+}
+
+/// Atomically persist both folder color and badge for `path`.
+pub(crate) fn apply_style(
+    s: &mut AppState,
+    path: &Path,
+    color: Option<&str>,
+    badge: Option<&str>,
+) -> bool {
+    let Some(key) = favorite_icon_key(path) else {
+        return false;
+    };
+    let Some(file) = s.config.as_mut() else {
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
+        return false;
+    };
+    let previous = file.config().icon_overrides.clone();
+    let map = &mut file.config_mut().icon_overrides;
+    let color_key = format!("color:{key}");
+    let badge_key = format!("badge:{key}");
+    let mut changed = false;
+    if let Some(hex) = color.and_then(|raw| Color::parse_hex(raw).map(|c| c.to_hex_rgb())) {
+        changed |= map.set(&color_key, &hex);
+    } else {
+        changed |= map.remove(&color_key).is_some();
+    }
+    if let Some(id) = badge.map(str::trim).filter(|id| !id.is_empty()) {
+        changed |= map.set(&badge_key, id);
+    } else {
+        changed |= map.remove(&badge_key).is_some();
+    }
+    if !changed {
+        return false;
+    }
+    if let Err(error) = file.save() {
+        file.config_mut().icon_overrides = previous;
+        s.push_toast(ToastLevel::Error, error.to_string());
+        return false;
+    }
+    true
+}
+
 fn save(s: &mut AppState, key: &str, value: Option<&str>) {
     let Some(file) = s.config.as_mut() else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));

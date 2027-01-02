@@ -621,8 +621,11 @@ pub struct AppState {
     pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
     pub folder_icon_job:
         Option<rune::task::Reply<crate::views::shell::icon_overrides::FolderIcons>>,
-    /// Running custom-icon normalization: override key + worker reply (file name).
-    pub icon_job: Option<(String, rune::task::Reply<Result<String, String>>)>,
+    /// Running custom-icon normalization: target + worker reply (file name).
+    pub icon_job: Option<(
+        crate::views::shell::icon_overrides::IconJobTarget,
+        rune::task::Reply<Result<String, String>>,
+    )>,
     /// Whether the pending Open with submenu sets the default application.
     pub open_with_set_default: bool,
     /// Anchor (point + trigger) captured for the pending Open with submenu.

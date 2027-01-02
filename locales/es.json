@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "Seguirá sola cuando vuelva a conectarse.",
   "ops.waiting.another_hint": "No se escribirá nada en el otro disco.",
   "view.error.missing": "La carpeta ya no existe o su disco no está conectado",
-  "view.away.hint": "La carpeta se actualizará sola cuando vuelva."
+  "view.away.hint": "La carpeta se actualizará sola cuando vuelva.",
+  "sidebar.edit_folder": "Editar carpeta…",
+  "sidebar.edit_folder_title": "Editar carpeta",
+  "sidebar.folder_alias": "Alias",
+  "sidebar.custom_image": "Imagen local",
+  "sidebar.custom_image_active": "Imagen local",
+  "sidebar.choose_image": "Elegir imagen…",
+  "sidebar.reset_image": "Restablecer"
 }

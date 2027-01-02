@@ -168,6 +168,7 @@ pub fn rebuild_section(s: &mut AppState) {
                 id: SECTION_ID.into(),
                 title: t("nav.sidebar.bookmarks"),
                 icon,
+                custom_icon: None,
                 color,
                 hidden,
                 collapsed,

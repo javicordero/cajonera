@@ -270,6 +270,14 @@ fn build_layout(
             let title = item_title(vid);
             let hidden = cfg.is_hidden(vid);
             let icon_ref = item_icon_ref(vid);
+            let custom_icon = s
+                .shell
+                .sidebar
+                .sections
+                .iter()
+                .find(|sec| &sec.id == vid)
+                .and_then(|sec| sec.custom_icon.clone());
+            let preview_custom = custom_icon.clone();
             let is_utility = vid == CLEAN_SECTION_ID
                 || vid == TRASH_SECTION_ID
                 || vid == CONNECT_SERVER_SECTION_ID;
@@ -299,7 +307,13 @@ fn build_layout(
                 12.0,
                 look.muted.alpha(0.45),
             ));
-            if let Some(icon) = icon_ref {
+            if let Some(crate::views::sidebar::RowIcon(pixels)) = &custom_icon {
+                name_cell = name_cell.child(
+                    el().size(14.0, 14.0)
+                        .radius(3.0)
+                        .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                );
+            } else if let Some(icon) = icon_ref {
                 name_cell = name_cell.child(glyph(icon, 14.0, icon_color));
             } else {
                 name_cell = name_cell.child(el().size(14.0, 14.0));
@@ -432,7 +446,13 @@ fn build_layout(
                         .radius(6.0)
                         .fill(look.surface)
                         .border(1.0, look.border);
-                    if let Some(icon) = icon_ref {
+                    if let Some(crate::views::sidebar::RowIcon(pixels)) = &preview_custom {
+                        pill = pill.child(
+                            el().size(13.0, 13.0)
+                                .radius(2.5)
+                                .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                        );
+                    } else if let Some(icon) = icon_ref {
                         pill = pill.child(glyph(icon, 13.0, icon_color));
                     }
                     pill.child(
@@ -765,6 +785,17 @@ fn build_layout(
                     .section_color(&sel_vid)
                     .and_then(theme::Color::parse_hex);
                 let preview_icon_color = sel_color.or(accent_current).map(theme::Color::to_rune);
+                let sel_image_key = super::icon_overrides::section_icon_key(&sel_vid);
+                let sel_has_image = sel_image_key
+                    .as_deref()
+                    .is_some_and(|key| super::icon_overrides::has_override(s, key));
+                let sel_custom_icon = s
+                    .shell
+                    .sidebar
+                    .sections
+                    .iter()
+                    .find(|sec| sec.id == sel_vid)
+                    .and_then(|sec| sec.custom_icon.clone());
 
                 let mut selector_rows = col().w_full().px(14.0).py(8.0).gap(6.0);
                 for chunk in all_sections.chunks(5) {
@@ -856,6 +887,9 @@ fn build_layout(
                             .cursor(rune::Cursor::Pointer)
                             .on_press(move |st: &mut AppState, _: &mut Tx| {
                                 super::sidebar_sections::set_view_icon(st, &vid, target_icon);
+                                if let Some(key) = super::icon_overrides::section_icon_key(&vid) {
+                                    super::icon_overrides::reset_icon(st, &key);
+                                }
                             })
                             .child(glyph(icon_ref, 15.0, glyph_color))
                     };
@@ -864,7 +898,7 @@ fn build_layout(
                     "sidebar-props/icon/none".into(),
                     t("sidebar.icon_none"),
                     &icons::BAN,
-                    sel_icon.is_none(),
+                    !sel_has_image && sel_icon.is_none(),
                     sel_vid.clone(),
                     None,
                 ));
@@ -873,7 +907,7 @@ fn build_layout(
                         format!("sidebar-props/icon/{}", entry.id),
                         t(entry.label_key),
                         entry.icon,
-                        sel_icon.as_deref() == Some(entry.id),
+                        !sel_has_image && sel_icon.as_deref() == Some(entry.id),
                         sel_vid.clone(),
                         Some(entry.id),
                     ));
@@ -953,11 +987,59 @@ fn build_layout(
                     },
                 );
 
+                let mut image_row = row()
+                    .key("sidebar-props/custom-image")
+                    .w_full()
+                    .px(14.0)
+                    .py(8.0)
+                    .gap(8.0)
+                    .center_y();
+                if let Some(crate::views::sidebar::RowIcon(pixels)) = &sel_custom_icon {
+                    image_row = image_row.child(
+                        el().size(20.0, 20.0)
+                            .radius(4.0)
+                            .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                    );
+                } else {
+                    image_row = image_row.child(glyph(&icons::PHOTO, 16.0, look.muted));
+                }
+                image_row = image_row.child(
+                    rune::text(t("sidebar.custom_image"))
+                        .font(rune_settings::BODY.family(look.family))
+                        .color(look.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                );
+                if let Some(img_key) = sel_image_key {
+                    let choose_key = img_key.clone();
+                    image_row = image_row.child(
+                        look.button(&t("sidebar.choose_image"), false)
+                            .key("sidebar-props/choose-image")
+                            .h(28.0)
+                            .on_press(move |st: &mut AppState, _: &mut Tx| {
+                                super::icon_overrides::open_change_icon(st, choose_key.clone());
+                            }),
+                    );
+                    if sel_has_image {
+                        image_row = image_row.child(
+                            look.button(&t("sidebar.reset_image"), false)
+                                .key("sidebar-props/reset-image")
+                                .h(28.0)
+                                .on_press(move |st: &mut AppState, _: &mut Tx| {
+                                    super::icon_overrides::reset_icon(st, &img_key);
+                                }),
+                        );
+                    }
+                }
+
                 let section_style_card = look
                     .group(&t("sidebar.section_style_title"))
                     .key("sidebar-props/section-style")
                     .py(4.0)
                     .child(selector_rows)
+                    .child(rune_settings::divider(look.border))
+                    .child(image_row)
                     .child(rune_settings::divider(look.border))
                     .child(icon_grid)
                     .child(rune_settings::divider(look.border))

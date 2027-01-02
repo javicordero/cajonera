@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "重新连接后将自动继续。",
   "ops.waiting.another_hint": "不会向另一个驱动器写入任何内容。",
   "view.error.missing": "此文件夹已不存在，或其磁盘未连接",
-  "view.away.hint": "重新连接后，此文件夹将自动刷新。"
+  "view.away.hint": "重新连接后，此文件夹将自动刷新。",
+  "sidebar.edit_folder": "编辑文件夹…",
+  "sidebar.edit_folder_title": "编辑文件夹",
+  "sidebar.folder_alias": "别名",
+  "sidebar.custom_image": "本地图片",
+  "sidebar.custom_image_active": "本地图片",
+  "sidebar.choose_image": "选择图片…",
+  "sidebar.reset_image": "重置"
 }

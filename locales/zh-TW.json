@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "重新連線後將自動繼續。",
   "ops.waiting.another_hint": "不會向另一個磁碟寫入任何內容。",
   "view.error.missing": "此資料夾已不存在，或其磁碟未連線",
-  "view.away.hint": "重新連線後，此資料夾將自動重新整理。"
+  "view.away.hint": "重新連線後，此資料夾將自動重新整理。",
+  "sidebar.edit_folder": "編輯資料夾…",
+  "sidebar.edit_folder_title": "編輯資料夾",
+  "sidebar.folder_alias": "別名",
+  "sidebar.custom_image": "本機圖片",
+  "sidebar.custom_image_active": "本機圖片",
+  "sidebar.choose_image": "選擇圖片…",
+  "sidebar.reset_image": "重設"
 }
