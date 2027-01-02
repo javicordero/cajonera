@@ -172,36 +172,55 @@ pub(super) fn set_sort_reverse(s: &mut AppState, reverse: bool) {
 fn sort_items(trash: &mut Trash) {
     let by = trash.sort_by;
     let reverse = trash.sort_reverse;
+    let cmp_name = |a: &Entry, b: &Entry| {
+        a.item
+            .name
+            .to_string_lossy()
+            .to_lowercase()
+            .cmp(&b.item.name.to_string_lossy().to_lowercase())
+    };
     trash.items.sort_unstable_by(|a, b| {
         let ord = match by {
-            cajonera_core::SortBy::Name => a
-                .item
-                .name
-                .to_string_lossy()
-                .to_lowercase()
-                .cmp(&b.item.name.to_string_lossy().to_lowercase()),
-            cajonera_core::SortBy::Size => {
-                a.size_bytes.unwrap_or(0).cmp(&b.size_bytes.unwrap_or(0))
+            cajonera_core::SortBy::Name => {
+                let ord = cmp_name(a, b);
+                if reverse { ord.reverse() } else { ord }
             }
-            cajonera_core::SortBy::Modified => a.item.time_deleted.cmp(&b.item.time_deleted),
-            cajonera_core::SortBy::Type => entry_type_label(a).cmp(&entry_type_label(b)),
+            cajonera_core::SortBy::Size => {
+                let ord = a.size_bytes.unwrap_or(0).cmp(&b.size_bytes.unwrap_or(0));
+                if reverse { ord.reverse() } else { ord }
+            }
+            cajonera_core::SortBy::Modified => {
+                let ord = a.item.time_deleted.cmp(&b.item.time_deleted);
+                if reverse { ord.reverse() } else { ord }
+            }
+            cajonera_core::SortBy::Type => {
+                let ord = entry_type_label(a).cmp(&entry_type_label(b));
+                if reverse { ord.reverse() } else { ord }
+            }
             cajonera_core::SortBy::Extension => {
                 let ext = |name: &std::ffi::OsStr| {
                     std::path::Path::new(name)
                         .extension()
                         .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                        .unwrap_or_default()
                 };
-                ext(&a.item.name).cmp(&ext(&b.item.name))
+                match (ext(&a.item.name), ext(&b.item.name)) {
+                    (Some(a), Some(b)) => {
+                        let ord = a.cmp(&b);
+                        if reverse { ord.reverse() } else { ord }
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                }
             }
             cajonera_core::SortBy::Created
             | cajonera_core::SortBy::Accessed
             | cajonera_core::SortBy::Permissions
             | cajonera_core::SortBy::Owner
-            | cajonera_core::SortBy::Group => std::cmp::Ordering::Equal,
+            | cajonera_core::SortBy::Group => cmp_name(a, b),
         };
-        let ord = ord.then_with(|| a.item.id.cmp(&b.item.id));
-        if reverse { ord.reverse() } else { ord }
+        ord.then_with(|| cmp_name(a, b))
+            .then_with(|| a.item.id.cmp(&b.item.id))
     });
 }
 
