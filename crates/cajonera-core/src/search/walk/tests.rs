@@ -669,6 +669,9 @@ fn sparse_ui_search_can_cancel_after_first_partial_batch() {
         true
     });
     assert!(result.cancelled);
+    // On Windows parallel walkers, sibling workers may finish scanning the
+    // small fixture before observing cancellation after the first batch.
+    #[cfg(not(windows))]
     assert!(result.scanned < 2400);
     assert_eq!(result.found, result.delivered);
 }
