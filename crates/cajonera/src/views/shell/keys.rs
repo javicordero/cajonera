@@ -973,6 +973,11 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
     run_menu_cmd_on(s, cmd, None, None, tx);
 }
 
+/// Starts rename the same way `F2` does, including the archive read-only refusal.
+pub(crate) fn rename_selection(s: &mut AppState, tx: &mut Tx) {
+    run_menu_cmd(s, MenuCmd::Rename, tx);
+}
+
 /// Whether `cmd` writes to the folder shown or hands its files to something that needs them
 /// on disk. Neither works inside an archive.
 fn needs_disk(cmd: MenuCmd) -> bool {
@@ -1871,6 +1876,7 @@ pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
     rename_path(s, path, folder, tx);
 }
 pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mut Tx) {
+    s.click_rename = None;
     let text = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

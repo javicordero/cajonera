@@ -3103,6 +3103,203 @@ mod tests {
         });
     }
 
+    fn age_entry_click(rt: &mut Runtime<AppState>) {
+        if let Some((_, _, at)) = rt.state.entry_click.as_mut() {
+            *at -= Duration::from_millis(550);
+        }
+    }
+
+    #[test]
+    fn a_slow_second_click_on_the_selected_name_starts_rename() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let target = root.join("a.txt");
+            let handle_key = format!("handle/{}", target.display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(
+                rt.find("rename-inline").is_some(),
+                "a slow second click on the name edits it in place"
+            );
+            assert!(
+                rt.state.entry_click.is_none(),
+                "opening rename clears entry_click instead of re-arming it"
+            );
+            assert!(matches!(
+                rt.state
+                    .shell
+                    .overlays
+                    .name_dialog
+                    .as_ref()
+                    .map(|dialog| &dialog.kind),
+                Some(NameKind::Rename(path)) if path == &target
+            ));
+        });
+    }
+
+    #[test]
+    fn a_slow_second_click_outside_the_name_does_not_start_rename() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let target = root.join("a.txt");
+            let row_key = files::row_key(&target).into_owned();
+            click_with(&mut rt, &row_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &row_key, rune::Mods::NONE);
+            assert!(
+                rt.state.shell.overlays.name_dialog.is_none(),
+                "clicking outside the name handle in Details must not start rename"
+            );
+        });
+    }
+
+    #[test]
+    fn a_quick_second_click_does_not_start_rename() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            let folder = root.join("sub");
+            let mut entries = state.files_pane().expect("pane").entries().to_vec();
+            let mut dir_entry = entries[0].clone();
+            dir_entry.set_path(&folder);
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            dir_entry.size = None;
+            entries.push(dir_entry);
+            state.files_pane_mut().set_entries(entries);
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", folder.display());
+            let (x, y) = rt.find(&handle_key).expect("folder handle");
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.05);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.05);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+            assert_eq!(
+                rt.state.active_folder().map(std::path::Path::to_path_buf),
+                Some(folder),
+                "a quick double click still opens the folder"
+            );
+        });
+    }
+
+    #[test]
+    fn a_modified_second_click_does_not_start_rename() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::CTRL);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+        });
+    }
+
+    #[test]
+    fn reselecting_after_deselection_does_not_start_rename() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            rt.state.files_pane_mut().files_mut().selection.none();
+            let _ = rt.frame(0.0);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(
+                rt.state.shell.overlays.name_dialog.is_none(),
+                "a first click that reselects an unselected entry must not start rename"
+            );
+        });
+    }
+
+    #[test]
+    fn a_slow_second_click_in_archive_is_ignored_without_toast() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            if let Some(p) = state.pane_mut(pane) {
+                p.nav.current = cajonera_core::nav::Location::Archive {
+                    archive: root.join("pack.zip"),
+                    inner: PathBuf::new(),
+                };
+            }
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+            assert!(
+                rt.state.toasts.is_empty(),
+                "slow second click inside an archive must be ignored silently without a toast"
+            );
+        });
+    }
+
+    #[test]
+    fn a_slow_second_click_in_columns_opens_the_rename_dialog() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            state.set_view_mode(toolbar::ViewMode::Columns);
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(rt.find("name-dialog").is_some());
+            assert!(rt.find("rename-inline").is_none());
+        });
+    }
+
+    #[test]
+    fn single_click_mode_does_not_rename_on_a_slow_second_click() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            let config_path = std::env::temp_dir()
+                .join(format!("cajonera-click-rename-{}.toml", std::process::id()));
+            let mut file = cajonera_core::config::ConfigFile::load(&config_path);
+            let mut cfg = file.config().clone();
+            cfg.navigation.click_mode = cajonera_core::config::ClickMode::Single;
+            file.set(cfg);
+            state.config = Some(file);
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+            let _ = std::fs::remove_file(&config_path);
+        });
+    }
+
+    #[test]
+    fn dragging_a_previously_clicked_file_does_not_start_rename() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let handle_key = format!("handle/{}", root.join("a.txt").display());
+            click_with(&mut rt, &handle_key, rune::Mods::NONE);
+            age_entry_click(&mut rt);
+            let (x, y) = rt.find(&handle_key).expect("handle");
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 40.0, y + 40.0);
+            let _ = rt.frame(0.1);
+            rt.pointer_up(x + 40.0, y + 40.0);
+            let _ = rt.frame(0.1);
+            assert!(
+                rt.state.shell.overlays.name_dialog.is_none(),
+                "dragging a previously selected file must not open rename"
+            );
+        });
+    }
+
     #[test]
     fn context_menu_opens_from_the_keyboard_and_escape_closes_it() {
         on_big_stack(|| {
@@ -3247,7 +3444,7 @@ mod tests {
             let mut rt = runtime_with(state);
             rt.update(|s, tx| {
                 assert!(s.single_click());
-                crate::views::files::FilesHost::clicked(s, &folder_path, tx);
+                crate::views::files::FilesHost::clicked(s, &folder_path, true, tx);
             });
             let _ = rt.frame(0.0);
             assert_ne!(

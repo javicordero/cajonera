@@ -88,6 +88,11 @@ impl SelectionModel {
         self.selected.contains(path)
     }
 
+    /// Whether `path` is the only selected entry.
+    pub fn is_sole_selection(&self, path: &Path) -> bool {
+        self.selected.len() == 1 && self.selected.contains(path)
+    }
+
     /// Whether `path` is marked as cut (rows render at 55% opacity).
     pub fn is_cut(&self, path: &Path) -> bool {
         self.cut.contains(path)

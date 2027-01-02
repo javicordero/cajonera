@@ -982,10 +982,11 @@ fn photo_tile<S: FilesHost>(
             let mods = tx.mods();
             s.focus_pane(pane, tx);
             let (files, entries) = s.split_mut();
+            let was_only_selected = files.selection.is_sole_selection(&click_path);
             if entries.iter().any(|e| e.path() == click_path) {
                 files.selection.click(&click_path, mods, entries);
             }
-            s.clicked(&click_path, tx);
+            s.clicked(&click_path, was_only_selected, tx);
             tx.focus(root_key(pane), false);
         })
         .on_double_press(move |s: &mut S, tx: &mut Tx| {
