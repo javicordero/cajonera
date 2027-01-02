@@ -150,14 +150,15 @@ fn a_blocked_request_stops_only_itself() {
 }
 
 fn a_request_has_a_time_limit() {
+    let limit = Duration::from_millis(400);
     let pool = pool(PoolLimits {
-        request: Duration::from_secs(3),
+        request: limit,
         ..LIMITS
     });
     let first = ask(&pool, ECHO).unwrap();
     let start = Instant::now();
     assert!(matches!(ask(&pool, HANG), Err(PoolError::TimedOut)));
-    assert!(start.elapsed() >= Duration::from_secs(3));
+    assert!(start.elapsed() >= limit);
     until("the late one ends", || pool.processes() == 0);
     assert_ne!(ask(&pool, ECHO).unwrap(), first);
 }

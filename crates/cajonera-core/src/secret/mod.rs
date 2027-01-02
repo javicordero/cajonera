@@ -33,7 +33,10 @@ use crate::model::{EntryKind, FileEntry, MetaState, MimeInfo, MimeSource, Shared
 /// is extension-agnostic in the engine, so legacy vaults keep working.
 pub const SECRET_EXTENSION: &str = "cajonera";
 const LEGACY_EXTENSIONS: [&str; 3] = [".cajonera", ".ciphernest", ".xyris"];
+#[cfg(not(test))]
 const RSA_BITS: usize = 4096;
+#[cfg(test)]
+const RSA_BITS: usize = 2048;
 const MAX_DETECT_CHILDREN: usize = 512;
 const MAX_MAGIC_CHECKS: usize = 16;
 
