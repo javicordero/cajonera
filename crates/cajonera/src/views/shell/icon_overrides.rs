@@ -9,9 +9,10 @@
 pub(crate) mod folder;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cajonera_core::ToastLevel;
-use cajonera_core::config::icon_overrides::{device_key, favorite_key};
+use cajonera_core::config::icon_overrides::{device_key, favorite_key, section_key};
 use cajonera_core::thumb::{DecodeLimits, ThumbClass, render_thumbnail};
 use rune::Pixels;
 
@@ -20,6 +21,17 @@ use crate::state::AppState;
 use crate::windows::Ask;
 
 use super::folder_picker::Wanted;
+
+static NEXT_DIALOG_IMAGE_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// Where a finished custom-icon normalization job delivers its PNG file name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IconJobTarget {
+    /// Persist immediately into `[icon-overrides]` under this key.
+    Direct(String),
+    /// Stage into the currently open `NameDialog` whose `pending_image_token` matches.
+    NameDialog(u64),
+}
 
 /// AppState directory holding the normalized icon copies (state `icons/`).
 pub(crate) fn icons_dir(s: &AppState) -> Option<PathBuf> {
@@ -31,6 +43,22 @@ pub(crate) fn has_override(s: &AppState, key: &str) -> bool {
     s.config
         .as_ref()
         .is_some_and(|file| file.config().icon_overrides.contains(key))
+}
+
+/// Stored normalized PNG file name for `key`, when assigned.
+pub(crate) fn override_file_name(s: &AppState, key: &str) -> Option<String> {
+    s.config
+        .as_ref()?
+        .config()
+        .icon_overrides
+        .get(key)
+        .map(str::to_owned)
+}
+
+/// Decoded pixels of a normalized icon file in the app's `icons/` directory.
+pub(crate) fn load_file_pixels(s: &AppState, file_name: &str) -> Option<Pixels> {
+    let dir = icons_dir(s)?;
+    decode(dir.join(file_name))
 }
 
 /// Decoded pixels of the override for `key`, when its file exists and decodes.
@@ -98,6 +126,11 @@ pub(crate) fn device_icon_key(uuid: Option<&str>, mount_point: &Path) -> String 
     device_key(uuid, mount_point)
 }
 
+/// Sidebar section override key (`"section:<view-id>"`).
+pub(crate) fn section_icon_key(view_id: &str) -> Option<String> {
+    section_key(view_id)
+}
+
 /// Choose an image for `key` in a window of our own; the answer starts normalization.
 pub(crate) fn open_change_icon(s: &AppState, key: String) {
     let ask = Ask {
@@ -107,11 +140,50 @@ pub(crate) fn open_change_icon(s: &AppState, key: String) {
         button: t("picker.action.choose"),
         over_settings: false,
     };
-    crate::windows::pick(s, ask, move |s, path, _| start_icon_job(s, key, path));
+    crate::windows::pick(s, ask, move |s, path, _| {
+        start_icon_job(s, IconJobTarget::Direct(key), path);
+    });
+}
+
+/// Cancel any in-flight image normalization job targeting the open `NameDialog`.
+/// The worker reply stays in `s.icon_jobs` so `poll_icon_job` cleans up its
+/// unreferenced PNG once it completes.
+pub(crate) fn cancel_dialog_image_job(s: &mut AppState) {
+    if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+        dialog.pending_image_token = None;
+    }
+}
+
+/// Choose an image to stage into the open section/folder editor dialog.
+pub(crate) fn open_pick_dialog_image(s: &mut AppState) {
+    let token = NEXT_DIALOG_IMAGE_TOKEN.fetch_add(1, Ordering::Relaxed);
+    if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+        dialog.pending_image_token = Some(token);
+    } else {
+        return;
+    }
+    let ask = Ask {
+        wanted: Wanted::ICON,
+        start: s.home.clone(),
+        title: t("ops.change_icon"),
+        button: t("picker.action.choose"),
+        over_settings: false,
+    };
+    crate::windows::pick(s, ask, move |s, path, _| {
+        let still_valid = s
+            .shell
+            .overlays
+            .name_dialog
+            .as_ref()
+            .is_some_and(|d| d.pending_image_token == Some(token));
+        if still_valid {
+            start_icon_job(s, IconJobTarget::NameDialog(token), path);
+        }
+    });
 }
 
 /// Start rendering/copying the chosen image on a worker.
-fn start_icon_job(s: &mut AppState, key: String, source: PathBuf) {
+fn start_icon_job(s: &mut AppState, target: IconJobTarget, source: PathBuf) {
     let Some(dir) = icons_dir(s) else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
@@ -119,7 +191,7 @@ fn start_icon_job(s: &mut AppState, key: String, source: PathBuf) {
     match rune::task::spawn_reply("icon-normalize", s.wake.clone(), move || {
         normalize_icon(&source, &dir)
     }) {
-        Ok(task) => s.icon_job = Some((key, task)),
+        Ok(task) => s.icon_jobs.push((target, task)),
         Err(error) => {
             let message = error.to_string();
             s.push_toast(ToastLevel::Error, message);
@@ -151,42 +223,175 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Poll the normalization worker; on success persist the mapping (rolling
-/// back on save failure, like favorites) and rebuild the sidebar icons.
-/// On failure report and leave the config untouched.
+/// Poll normalization workers; on success persist direct mappings (rolling
+/// back on save failure, like favorites) and rebuild the sidebar icons, or
+/// stage the preview into the matching open editor dialog. Stale dialog
+/// completions clean up their unreferenced PNG files.
 pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
-    let Some((key, mut task)) = s.icon_job.take() else {
+    if s.icon_jobs.is_empty() {
         return false;
-    };
-    let Some(result) = task.take() else {
-        s.icon_job = Some((key, task));
-        return false;
-    };
-    match result.unwrap_or_else(|e| Err(e.to_string())) {
-        Ok(file_name) => apply_icon(s, &key, file_name),
-        Err(error) => s.push_toast(
-            ToastLevel::Error,
-            format!("{}: {error}", t("ops.icon_invalid")),
-        ),
     }
+    let mut pending = Vec::new();
+    let mut finished = Vec::new();
+    for (target, mut task) in std::mem::take(&mut s.icon_jobs) {
+        if let Some(result) = task.take() {
+            finished.push((target, result));
+        } else {
+            pending.push((target, task));
+        }
+    }
+    s.icon_jobs = pending;
+    if finished.is_empty() {
+        return false;
+    }
+    let mut stale_files = Vec::new();
+    for (target, result) in finished {
+        match result.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(file_name) => match target {
+                IconJobTarget::Direct(key) => {
+                    apply_icon(s, &key, file_name, true);
+                }
+                IconJobTarget::NameDialog(token) => {
+                    let matches_dialog = s
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .is_some_and(|d| d.pending_image_token == Some(token));
+                    if matches_dialog {
+                        let pixels = load_file_pixels(s, &file_name);
+                        if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                            dialog.pending_image_token = None;
+                            if !dialog.staged_images.contains(&file_name) {
+                                dialog.staged_images.push(file_name.clone());
+                            }
+                            dialog.custom_image_file = Some(file_name);
+                            dialog.custom_image_preview =
+                                pixels.map(crate::views::sidebar::RowIcon);
+                        }
+                    } else {
+                        stale_files.push(file_name);
+                    }
+                }
+            },
+            Err(error) => {
+                let show_error = match target {
+                    IconJobTarget::Direct(_) => true,
+                    IconJobTarget::NameDialog(token) => {
+                        let matches_dialog = s
+                            .shell
+                            .overlays
+                            .name_dialog
+                            .as_ref()
+                            .is_some_and(|d| d.pending_image_token == Some(token));
+                        if matches_dialog
+                            && let Some(dialog) = s.shell.overlays.name_dialog.as_mut()
+                        {
+                            dialog.pending_image_token = None;
+                        }
+                        matches_dialog
+                    }
+                };
+                if show_error {
+                    s.push_toast(
+                        ToastLevel::Error,
+                        format!("{}: {error}", t("ops.icon_invalid")),
+                    );
+                }
+            }
+        }
+    }
+    cleanup_unreferenced_files(s, &stale_files);
     true
 }
 
-fn apply_icon(s: &mut AppState, key: &str, file_name: String) {
+fn apply_icon(s: &mut AppState, key: &str, file_name: String, defer_cleanup: bool) -> bool {
     let Some(file) = s.config.as_mut() else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
-        return;
+        return false;
     };
     let previous = file.config().icon_overrides.clone();
-    file.config_mut().icon_overrides.set(key, &file_name);
+    let replaced = previous.get(key).map(str::to_owned);
+    if !file.config_mut().icon_overrides.set(key, &file_name) {
+        if replaced.as_deref() == Some(file_name.as_str()) {
+            refresh_sidebar_icons(s);
+            return true;
+        }
+        return false;
+    }
     match file.save() {
-        Ok(()) => refresh_sidebar_icons(s),
+        Ok(()) => {
+            if let Some(old) = replaced
+                && old != file_name
+            {
+                if defer_cleanup {
+                    if !s.icon_cleanup_queue.contains(&old) {
+                        s.icon_cleanup_queue.push(old);
+                    }
+                } else {
+                    cleanup_unreferenced_files(s, &[old]);
+                }
+            }
+            refresh_sidebar_icons(s);
+            true
+        }
         Err(error) => {
             file.config_mut().icon_overrides = previous;
             let message = error.to_string();
             s.push_toast(ToastLevel::Error, message);
+            false
         }
     }
+}
+
+/// Persist `file_name` for `key`, or remove the override when `file_name` is `None`.
+pub(crate) fn apply_file_or_reset(s: &mut AppState, key: &str, file_name: Option<&str>) -> bool {
+    match file_name {
+        Some(name) => apply_icon(s, key, name.to_owned(), false),
+        None => reset_icon(s, key),
+    }
+}
+
+/// Delete any candidate (and previously deferred) files in `icons/` that are
+/// not referenced by `config.toml`, deferring while `icon_jobs` are in flight
+/// or while the open editor dialog is still previewing the file.
+pub(crate) fn cleanup_unreferenced_files(s: &mut AppState, candidates: &[String]) {
+    for name in candidates {
+        if !s.icon_cleanup_queue.contains(name) {
+            s.icon_cleanup_queue.push(name.clone());
+        }
+    }
+    if s.icon_cleanup_queue.is_empty() || !s.icon_jobs.is_empty() {
+        return;
+    }
+    let Some(dir) = icons_dir(s) else {
+        s.icon_cleanup_queue.clear();
+        return;
+    };
+    let queued = std::mem::take(&mut s.icon_cleanup_queue);
+    let active_dialog_file = s
+        .shell
+        .overlays
+        .name_dialog
+        .as_ref()
+        .and_then(|d| d.custom_image_file.clone());
+    let mut deferred = Vec::new();
+    for file_name in queued {
+        if active_dialog_file.as_deref() == Some(file_name.as_str()) {
+            deferred.push(file_name);
+            continue;
+        }
+        let referenced = s.config.as_ref().is_some_and(|file| {
+            file.config()
+                .icon_overrides
+                .referenced_files()
+                .contains(file_name.as_str())
+        });
+        if !referenced {
+            let _ = std::fs::remove_file(dir.join(&file_name));
+        }
+    }
+    s.icon_cleanup_queue = deferred;
 }
 
 /// Remove the override for `key`, persist, and delete the PNG when no other
@@ -202,14 +407,7 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
     };
     match file.save() {
         Ok(()) => {
-            let still_referenced = file
-                .config()
-                .icon_overrides
-                .referenced_files()
-                .contains(removed.as_str());
-            if !still_referenced && let Some(dir) = icons_dir(s) {
-                let _ = std::fs::remove_file(dir.join(&removed));
-            }
+            cleanup_unreferenced_files(s, &[removed]);
             refresh_sidebar_icons(s);
             true
         }

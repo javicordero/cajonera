@@ -2148,37 +2148,29 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             id: "custom:favorites".into(),
             title: "Favorites".into(),
             icon: Some("star".into()),
-            color: None,
-            hidden: false,
-            collapsed: false,
-            rows: vec![],
+            ..SidebarSectionView::default()
         },
         SidebarSectionView {
             id: "custom:s1".into(),
             title: "Work".into(),
             icon: Some("briefcase".into()),
-            color: None,
-            hidden: false,
-            collapsed: false,
             rows: vec![row("Clients"), row("Invoices")],
+            ..SidebarSectionView::default()
         },
         SidebarSectionView {
             id: "custom:s2".into(),
             title: "Code".into(),
             icon: Some("code".into()),
-            color: None,
-            hidden: false,
-            collapsed: false,
             rows: vec![row("cajonera"), row("rune")],
+            ..SidebarSectionView::default()
         },
         SidebarSectionView {
             id: "custom:s3".into(),
             title: "Media".into(),
             icon: Some("photo".into()),
-            color: None,
-            hidden: false,
             collapsed: true,
             rows: vec![row("Photos")],
+            ..SidebarSectionView::default()
         },
     ];
     let sections = &mut state.shell.sidebar.sections;
@@ -2196,7 +2188,7 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             kind: NameKind::NewSidebarSection,
             text: rune::TextEdit::new("Projects"),
             icon: Some("star".into()),
-            color: None,
+            ..NameDialog::default()
         });
     }
 }

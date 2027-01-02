@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "다시 연결되면 자동으로 재개됩니다.",
   "ops.waiting.another_hint": "다른 드라이브에는 아무것도 기록되지 않습니다.",
   "view.error.missing": "이 폴더가 더 이상 없거나 디스크가 연결되어 있지 않습니다",
-  "view.away.hint": "다시 연결되면 이 폴더가 자동으로 새로 고쳐집니다."
+  "view.away.hint": "다시 연결되면 이 폴더가 자동으로 새로 고쳐집니다.",
+  "sidebar.edit_folder": "폴더 편집…",
+  "sidebar.edit_folder_title": "폴더 편집",
+  "sidebar.folder_alias": "별칭",
+  "sidebar.custom_image": "로컬 이미지",
+  "sidebar.custom_image_active": "로컬 이미지",
+  "sidebar.choose_image": "이미지 선택…",
+  "sidebar.reset_image": "재설정"
 }

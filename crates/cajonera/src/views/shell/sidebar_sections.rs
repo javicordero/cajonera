@@ -235,6 +235,17 @@ pub(crate) fn contains_path(s: &AppState, raw: &str, path: &Path) -> bool {
         .is_some_and(|file| file.config().sidebar.contains_path(raw, path))
 }
 
+/// Whether `path` is pinned in any sidebar custom section.
+pub(crate) fn is_folder_pinned(s: &AppState, path: &Path) -> bool {
+    s.config.as_ref().is_some_and(|file| {
+        file.config()
+            .sidebar
+            .sections()
+            .iter()
+            .any(|sec| sec.contains(path))
+    })
+}
+
 /// Display name of custom section `raw`.
 pub(crate) fn section_name(s: &AppState, raw: &str) -> Option<String> {
     s.config
@@ -388,7 +399,11 @@ pub(crate) fn delete_section(s: &mut AppState, raw: &str) -> bool {
     if !file.config_mut().sidebar.remove_section(raw) {
         return false;
     }
-    save_sidebar_or_rollback(s, previous)
+    let deleted = save_sidebar_or_rollback(s, previous);
+    if deleted && let Some(key) = super::icon_overrides::section_icon_key(&view_id(raw)) {
+        super::icon_overrides::reset_icon(s, &key);
+    }
+    deleted
 }
 
 /// Move custom section `raw` by `delta` (`-1` up, `+1` down).
@@ -535,10 +550,28 @@ pub(crate) fn reset_sidebar_defaults(s: &mut AppState) -> bool {
         return false;
     };
     let previous = file.config().sidebar.clone();
-    if !file.config_mut().sidebar.reset_appearance_defaults() {
-        return false;
+    let mut changed = file.config_mut().sidebar.reset_appearance_defaults();
+    let builtin_ids = [
+        view_id(FAVORITES_SECTION_ID),
+        BOOKMARKS_SECTION_ID.to_owned(),
+        DEVICES_SECTION_ID.to_owned(),
+        NETWORK_SECTION_ID.to_owned(),
+        TAGS_SECTION_ID.to_owned(),
+        RECENTS_SECTION_ID.to_owned(),
+    ];
+    let saved = if changed {
+        save_sidebar_or_rollback(s, previous)
+    } else {
+        true
+    };
+    if saved {
+        for vid in &builtin_ids {
+            if let Some(key) = super::icon_overrides::section_icon_key(vid) {
+                changed |= super::icon_overrides::reset_icon(s, &key);
+            }
+        }
     }
-    save_sidebar_or_rollback(s, previous)
+    saved && changed
 }
 
 /// Set or clear a custom display alias for a pinned folder path.
@@ -1135,7 +1168,8 @@ pub(crate) fn apply_section_order(s: &mut AppState) {
         s.shell.sidebar.accent_color = None;
     }
 
-    for sec in &mut s.shell.sidebar.sections {
+    let mut sections = std::mem::take(&mut s.shell.sidebar.sections);
+    for sec in &mut sections {
         if matches!(
             sec.id.as_str(),
             BOOKMARKS_SECTION_ID
@@ -1160,7 +1194,11 @@ pub(crate) fn apply_section_order(s: &mut AppState) {
                 };
             }
         }
+        sec.custom_icon = super::icon_overrides::section_icon_key(&sec.id)
+            .and_then(|key| super::icon_overrides::load_override_pixels(s, &key))
+            .map(sidebar::RowIcon);
     }
+    s.shell.sidebar.sections = sections;
 
     if order.is_empty() {
         return;
@@ -1190,6 +1228,7 @@ pub(crate) fn rebuild_sections(s: &mut AppState) {
                 id: view_id(&sec.id),
                 title: sec.name,
                 icon: sec.icon,
+                custom_icon: None,
                 color: sec.color,
                 hidden: sec.hidden,
                 collapsed: sec.collapsed,
@@ -1215,22 +1254,29 @@ pub(crate) fn rebuild_sections(s: &mut AppState) {
     apply_section_order(s);
 }
 
-/// Open the modal to create a new custom section (with icon & color picker).
+/// Open the modal to create a new custom section (with icon, local image & color picker).
 pub(crate) fn open_new_section_dialog(s: &mut AppState, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::NewSidebarSection,
-        text: rune::TextEdit::default(),
-        icon: None,
-        color: None,
+        ..NameDialog::default()
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
 
-/// Open the modal to edit custom section `raw`'s name, icon, and color.
+/// Open the modal to edit custom section `raw`'s name, icon, local image, and color.
 pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut Tx) {
     let current = section_name(s, &raw).unwrap_or_default();
     let icon = section_icon(s, &raw);
-    let color = section_color(s, &view_id(&raw));
+    let vid = view_id(&raw);
+    let color = section_color(s, &vid);
+    let image_key = super::icon_overrides::section_icon_key(&vid);
+    let custom_image_file = image_key
+        .as_deref()
+        .and_then(|key| super::icon_overrides::override_file_name(s, key));
+    let custom_image_preview = custom_image_file
+        .as_deref()
+        .and_then(|name| super::icon_overrides::load_file_pixels(s, name))
+        .map(sidebar::RowIcon);
     let len = current.len();
     let mut edit = rune::TextEdit::new(current);
     edit.set_selection(0, len);
@@ -1239,6 +1285,10 @@ pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut
         text: edit,
         icon,
         color,
+        custom_image_file,
+        custom_image_preview,
+        staged_images: Vec::new(),
+        pending_image_token: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -1252,10 +1302,53 @@ pub(crate) fn open_rename_alias_dialog(s: &mut AppState, path: PathBuf, tx: &mut
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::RenameSidebarAlias(path),
         text: edit,
-        icon: None,
-        color: None,
+        ..NameDialog::default()
     });
     tx.focus_when_shown("name-dialog/field", true);
+}
+
+/// Open the unified quick folder editor (alias when pinned, color, badge/icon, and local image).
+pub(crate) fn open_edit_folder_dialog(
+    s: &mut AppState,
+    path: PathBuf,
+    edit_alias: bool,
+    tx: &mut Tx,
+) {
+    let current_label = if edit_alias {
+        s.folder_label(&path)
+    } else {
+        s.default_folder_label(&path)
+    };
+    let len = current_label.len();
+    let mut edit = rune::TextEdit::new(current_label);
+    if edit_alias {
+        edit.set_selection(0, len);
+    }
+    let color = super::icon_overrides::folder::color_hex(s, &path);
+    let badge = super::icon_overrides::folder::badge_id(s, &path);
+    let image_key = super::icon_overrides::favorite_icon_key(&path);
+    let custom_image_file = image_key
+        .as_deref()
+        .and_then(|key| super::icon_overrides::override_file_name(s, key));
+    let custom_image_preview = custom_image_file
+        .as_deref()
+        .and_then(|name| super::icon_overrides::load_file_pixels(s, name))
+        .map(sidebar::RowIcon);
+    s.shell.overlays.name_dialog = Some(NameDialog {
+        kind: NameKind::EditFolder { path, edit_alias },
+        text: edit,
+        icon: badge,
+        color,
+        custom_image_file,
+        custom_image_preview,
+        staged_images: Vec::new(),
+        pending_image_token: None,
+    });
+    if edit_alias {
+        tx.focus_when_shown("name-dialog/field", true);
+    } else {
+        tx.focus_when_shown("name-dialog/choose-image", true);
+    }
 }
 
 /// Move any section or utility up/down within its current zone (top or bottom).
@@ -1621,6 +1714,10 @@ pub(crate) fn open_section_row_menu(
             .action(MenuCmd::OpenTargetInNewTab)
             .target(path.clone()),
         MenuItemView::separator(),
+        MenuItemView::new("edit-folder", t("sidebar.edit_folder"))
+            .action(MenuCmd::EditFolder)
+            .target(path.clone())
+            .arg("alias"),
         MenuItemView::new("customize-folder", t("ops.customize_folder"))
             .action(MenuCmd::CustomizeFolder)
             .target(path.clone()),
@@ -1689,10 +1786,7 @@ mod tests {
             id: "devices".into(),
             title: "Devices".into(),
             icon: Some(DEFAULT_DEVICES_ICON.into()),
-            color: None,
-            hidden: false,
-            collapsed: false,
-            rows: vec![],
+            ..sidebar::SidebarSectionView::default()
         });
         ensure_defaults_and_rebuild(&mut s);
         s
@@ -2010,8 +2104,7 @@ mod tests {
                 s.shell.overlays.name_dialog = Some(NameDialog {
                     kind: NameKind::NewSidebarSection,
                     text: rune::TextEdit::new("Work"),
-                    icon: None,
-                    color: None,
+                    ..NameDialog::default()
                 });
 
                 let mut rt = rune::Runtime::new(
@@ -2084,11 +2177,7 @@ mod tests {
         s.shell.sidebar.sections.push(sidebar::SidebarSectionView {
             id: BOOKMARKS_SECTION_ID.into(),
             title: "Bookmarks".into(),
-            icon: None,
-            color: None,
-            hidden: false,
-            collapsed: false,
-            rows: vec![],
+            ..sidebar::SidebarSectionView::default()
         });
         rebuild_sections(&mut s);
 
@@ -2199,5 +2288,315 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn section_editor_supports_local_image_reset_and_cleanup() {
+        use cajonera_core::config::Paths;
+
+        const SAMPLE_PNG: &[u8] = include_bytes!("../../../../../assets/icons/png/cajonera-64.png");
+
+        fn dialog_view(st: &AppState, _cx: &mut rune::Cx<AppState>) -> rune::El {
+            let mut root = rune::el()
+                .w_full()
+                .h_full()
+                .child(crate::views::sidebar::sidebar(
+                    st,
+                    &st.shell.sidebar,
+                    crate::theme::Appearance::Dark,
+                ));
+            if let Some(dialog) = &st.shell.overlays.name_dialog {
+                root = root.child(crate::views::shell::overlays::name_dialog_overlay(
+                    dialog,
+                    crate::theme::Appearance::Dark,
+                    st.shell.sidebar.accent_color.as_deref(),
+                ));
+            }
+            root
+        }
+
+        std::thread::Builder::new()
+            .name("section-local-image".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let root = temp_root("section-local-image");
+                let paths =
+                    Paths::with_roots(root.join("cfg"), root.join("state"), root.join("cache"));
+                let icons_dir = paths.icons_dir();
+                fs::create_dir_all(&icons_dir).unwrap();
+                let source_png = root.join("custom.png");
+                fs::write(&source_png, SAMPLE_PNG).unwrap();
+                let normalized =
+                    super::super::icon_overrides::normalize_icon(&source_png, &icons_dir).unwrap();
+
+                let mut s = state_with_config(&root);
+                s.paths = Some(paths);
+                let preview = super::super::icon_overrides::load_file_pixels(&s, &normalized)
+                    .map(sidebar::RowIcon);
+                assert!(preview.is_some());
+
+                s.shell.overlays.name_dialog = Some(NameDialog {
+                    kind: NameKind::NewSidebarSection,
+                    text: rune::TextEdit::new("Design"),
+                    custom_image_file: Some(normalized.clone()),
+                    custom_image_preview: preview.clone(),
+                    staged_images: vec![normalized.clone()],
+                    ..NameDialog::default()
+                });
+
+                let mut rt =
+                    rune::Runtime::new(s, dialog_view, (800.0, 680.0), rune::Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+                assert!(rt.find("name-dialog/image-picker").is_some());
+                assert!(rt.find("name-dialog/choose-image").is_some());
+                assert!(rt.find("name-dialog/reset-image").is_some());
+                assert!(rt.find("name-dialog/custom-image-preview").is_some());
+
+                // Confirming persists the section and its local image override.
+                rt.click("name-dialog/ok");
+                let _ = rt.frame(0.0);
+
+                let reloaded = ConfigFile::load(root.join("config.toml"));
+                let sec = reloaded
+                    .config()
+                    .sidebar
+                    .sections()
+                    .iter()
+                    .find(|sec| sec.name == "Design")
+                    .expect("created Design section");
+                let vid = view_id(&sec.id);
+                let key = super::super::icon_overrides::section_icon_key(&vid).unwrap();
+                assert_eq!(
+                    reloaded.config().icon_overrides.get(&key),
+                    Some(normalized.as_str())
+                );
+                assert!(
+                    rt.state
+                        .shell
+                        .sidebar
+                        .sections
+                        .iter()
+                        .find(|entry| entry.id == vid)
+                        .unwrap()
+                        .custom_icon
+                        .is_some()
+                );
+
+                // Opening Edit Section loads the existing local image; clicking a built-in icon clears it.
+                let sec_id = sec.id.clone();
+                rt.update(|st, tx| open_rename_section_dialog(st, sec_id.clone(), tx));
+                let _ = rt.frame(0.0);
+                assert_eq!(
+                    rt.state
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .unwrap()
+                        .custom_image_file
+                        .as_deref(),
+                    Some(normalized.as_str())
+                );
+                rt.click("name-dialog/icon/star");
+                let _ = rt.frame(0.0);
+                assert!(
+                    rt.state
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .unwrap()
+                        .custom_image_file
+                        .is_none()
+                );
+                rt.click("name-dialog/ok");
+                let _ = rt.frame(0.0);
+
+                let reloaded = ConfigFile::load(root.join("config.toml"));
+                assert_eq!(reloaded.config().icon_overrides.get(&key), None);
+                assert!(
+                    !icons_dir.join(&normalized).exists(),
+                    "unreferenced section image should be deleted on reset"
+                );
+
+                // Cancelling a dialog with a staged image cleans up the unreferenced copy.
+                let staged =
+                    super::super::icon_overrides::normalize_icon(&source_png, &icons_dir).unwrap();
+                assert!(icons_dir.join(&staged).exists());
+                rt.state.shell.overlays.name_dialog = Some(NameDialog {
+                    kind: NameKind::RenameSidebarSection(sec_id.clone()),
+                    text: rune::TextEdit::new("Design"),
+                    custom_image_file: Some(staged.clone()),
+                    staged_images: vec![staged.clone()],
+                    ..NameDialog::default()
+                });
+                let _ = rt.frame(0.0);
+                rt.click("name-dialog/cancel");
+                let _ = rt.frame(0.0);
+                assert!(!icons_dir.join(&staged).exists());
+
+                // Deleting a section also removes its local image override.
+                let staged2 =
+                    super::super::icon_overrides::normalize_icon(&source_png, &icons_dir).unwrap();
+                assert!(super::super::icon_overrides::apply_file_or_reset(
+                    &mut rt.state,
+                    &key,
+                    Some(&staged2)
+                ));
+                assert!(delete_section(&mut rt.state, &sec_id));
+                let reloaded = ConfigFile::load(root.join("config.toml"));
+                assert_eq!(reloaded.config().icon_overrides.get(&key), None);
+                assert!(!icons_dir.join(&staged2).exists());
+
+                let _ = fs::remove_dir_all(&root);
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
+    }
+
+    #[test]
+    fn unified_folder_editor_updates_alias_color_badge_and_local_image() {
+        use cajonera_core::config::Paths;
+
+        const SAMPLE_PNG: &[u8] = include_bytes!("../../../../../assets/icons/png/cajonera-64.png");
+
+        fn dialog_view(st: &AppState, _cx: &mut rune::Cx<AppState>) -> rune::El {
+            let mut root = rune::el()
+                .w_full()
+                .h_full()
+                .child(crate::views::sidebar::sidebar(
+                    st,
+                    &st.shell.sidebar,
+                    crate::theme::Appearance::Dark,
+                ));
+            if let Some(dialog) = &st.shell.overlays.name_dialog {
+                root = root.child(crate::views::shell::overlays::name_dialog_overlay(
+                    dialog,
+                    crate::theme::Appearance::Dark,
+                    st.shell.sidebar.accent_color.as_deref(),
+                ));
+            }
+            root
+        }
+
+        std::thread::Builder::new()
+            .name("unified-folder-editor".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let root = temp_root("folder-editor");
+                let pinned_dir = root.join("photos");
+                let plain_dir = root.join("notes");
+                fs::create_dir_all(&pinned_dir).unwrap();
+                fs::create_dir_all(&plain_dir).unwrap();
+
+                let paths =
+                    Paths::with_roots(root.join("cfg"), root.join("state"), root.join("cache"));
+                let icons_dir = paths.icons_dir();
+                fs::create_dir_all(&icons_dir).unwrap();
+                let source_png = root.join("folder.png");
+                fs::write(&source_png, SAMPLE_PNG).unwrap();
+                let normalized =
+                    super::super::icon_overrides::normalize_icon(&source_png, &icons_dir).unwrap();
+
+                let mut s = state_with_config(&root);
+                s.paths = Some(paths);
+                add_folders(
+                    &mut s,
+                    FAVORITES_SECTION_ID,
+                    std::slice::from_ref(&pinned_dir),
+                );
+
+                let mut rt =
+                    rune::Runtime::new(s, dialog_view, (800.0, 680.0), rune::Env::new(true, 1.0));
+
+                // Pinned folder opens with alias field, local image, badge, and color pickers.
+                let pinned_clone = pinned_dir.clone();
+                rt.update(|st, tx| open_edit_folder_dialog(st, pinned_clone.clone(), true, tx));
+                let preview =
+                    super::super::icon_overrides::load_file_pixels(&rt.state, &normalized)
+                        .map(sidebar::RowIcon);
+                if let Some(d) = rt.state.shell.overlays.name_dialog.as_mut() {
+                    d.text = rune::TextEdit::new("My Photos");
+                    d.custom_image_file = Some(normalized.clone());
+                    d.custom_image_preview = preview;
+                    d.staged_images.push(normalized.clone());
+                }
+                let _ = rt.frame(0.0);
+                assert!(rt.find("name-dialog/field").is_some());
+                assert!(rt.find("name-dialog/image-picker").is_some());
+                assert!(rt.find("name-dialog/icon-picker").is_some());
+                assert!(rt.find("name-dialog/color-picker").is_some());
+
+                // Pick badge and color; badge must NOT clear the folder's custom image.
+                rt.click("name-dialog/icon/heart");
+                let _ = rt.frame(0.0);
+                assert_eq!(
+                    rt.state
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .unwrap()
+                        .custom_image_file
+                        .as_deref(),
+                    Some(normalized.as_str())
+                );
+                rt.click("name-dialog/color/#14B8A6");
+                let _ = rt.frame(0.0);
+                rt.click("name-dialog/ok");
+                let _ = rt.frame(0.0);
+
+                assert_eq!(rt.state.folder_label(&pinned_dir), "My Photos");
+                let style = super::super::icon_overrides::folder::style(&rt.state, &pinned_dir);
+                assert_eq!(style.color, Some(crate::theme::Color::from_hex("#14B8A6")));
+                assert_eq!(style.badge.unwrap().name, crate::views::icons::HEART.name);
+                let fav_key = super::super::icon_overrides::favorite_icon_key(&pinned_dir).unwrap();
+                assert!(super::super::icon_overrides::has_override(
+                    &rt.state, &fav_key
+                ));
+                let fav_row = rt
+                    .state
+                    .shell
+                    .sidebar
+                    .sections
+                    .iter()
+                    .find(|sec| sec.id == view_id(FAVORITES_SECTION_ID))
+                    .unwrap()
+                    .rows
+                    .first()
+                    .unwrap();
+                assert_eq!(fav_row.label, "My Photos");
+                assert!(fav_row.custom_icon.is_some());
+
+                // Non-pinned folder opens without alias input, showing the folder preview card instead.
+                let plain_clone = plain_dir.clone();
+                rt.update(|st, tx| open_edit_folder_dialog(st, plain_clone.clone(), false, tx));
+                let _ = rt.frame(0.0);
+                assert!(rt.find("name-dialog/folder-preview").is_some());
+                assert!(rt.find("name-dialog/field").is_none());
+                rt.click("name-dialog/icon/code");
+                let _ = rt.frame(0.0);
+                rt.click("name-dialog/color/#3B82F6");
+                let _ = rt.frame(0.0);
+                rt.click("name-dialog/ok");
+                let _ = rt.frame(0.0);
+
+                let plain_style =
+                    super::super::icon_overrides::folder::style(&rt.state, &plain_dir);
+                assert_eq!(
+                    plain_style.color,
+                    Some(crate::theme::Color::from_hex("#3B82F6"))
+                );
+                assert_eq!(
+                    plain_style.badge.unwrap().name,
+                    crate::views::icons::CODE.name
+                );
+
+                let _ = fs::remove_dir_all(&root);
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
     }
 }

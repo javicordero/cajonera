@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "Riprenderà automaticamente non appena verrà ricollegato.",
   "ops.waiting.another_hint": "Non verrà scritto nulla sull’altro disco.",
   "view.error.missing": "Questa cartella non esiste più o il suo disco non è collegato",
-  "view.away.hint": "Questa cartella si aggiornerà automaticamente quando verrà ricollegato."
+  "view.away.hint": "Questa cartella si aggiornerà automaticamente quando verrà ricollegato.",
+  "sidebar.edit_folder": "Modifica cartella…",
+  "sidebar.edit_folder_title": "Modifica cartella",
+  "sidebar.folder_alias": "Alias",
+  "sidebar.custom_image": "Immagine locale",
+  "sidebar.custom_image_active": "Immagine locale",
+  "sidebar.choose_image": "Scegli immagine…",
+  "sidebar.reset_image": "Ripristina"
 }

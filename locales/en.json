@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "It will resume automatically once reconnected.",
   "ops.waiting.another_hint": "Nothing will be written to the other drive.",
   "view.error.missing": "This folder no longer exists or its drive is not connected",
-  "view.away.hint": "This folder will refresh by itself when it returns."
+  "view.away.hint": "This folder will refresh by itself when it returns.",
+  "sidebar.edit_folder": "Edit Folder…",
+  "sidebar.edit_folder_title": "Edit Folder",
+  "sidebar.folder_alias": "Alias",
+  "sidebar.custom_image": "Custom image",
+  "sidebar.custom_image_active": "Local image",
+  "sidebar.choose_image": "Choose Image…",
+  "sidebar.reset_image": "Reset"
 }

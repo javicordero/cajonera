@@ -115,6 +115,13 @@ pub fn device_key(uuid: Option<&str>, mount_point: &Path) -> String {
     }
 }
 
+/// Key for a sidebar section (custom or built-in): its view id
+/// (`"custom:favorites"`, `"custom:s1"`, `"bookmarks"`, etc.).
+pub fn section_key(view_id: &str) -> Option<String> {
+    let id = view_id.trim();
+    (!id.is_empty()).then(|| format!("section:{id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +183,14 @@ mod tests {
             "mount:/run/media/me/USB"
         );
         assert_eq!(device_key(Some("  "), Path::new("/")), "mount:/");
+        assert_eq!(
+            section_key("custom:s1").as_deref(),
+            Some("section:custom:s1")
+        );
+        assert_eq!(
+            section_key(" bookmarks ").as_deref(),
+            Some("section:bookmarks")
+        );
+        assert_eq!(section_key("   "), None);
     }
 }

@@ -104,6 +104,8 @@ pub struct SidebarSectionView {
     pub title: String,
     /// Optional built-in icon identifier displayed before the title.
     pub icon: Option<String>,
+    /// Decoded custom local image for the section header (wins over `icon`).
+    pub custom_icon: Option<RowIcon>,
     /// Optional hex color (`#RRGGBB`) for the section header icon/accent.
     pub color: Option<String>,
     /// Whether the section is hidden from the sidebar.
@@ -259,6 +261,7 @@ impl SidebarView {
                     id: "custom:favorites".into(),
                     title: t("nav.sidebar.favorites"),
                     icon: Some("star".into()),
+                    custom_icon: None,
                     color: None,
                     hidden: false,
                     collapsed: false,
@@ -272,6 +275,7 @@ impl SidebarView {
                     id: "devices".into(),
                     title: t("nav.sidebar.devices"),
                     icon: Some("drive".into()),
+                    custom_icon: None,
                     color: None,
                     hidden: false,
                     collapsed: false,
@@ -290,6 +294,7 @@ impl SidebarView {
                     id: "trash".into(),
                     title: t("nav.sidebar.trash"),
                     icon: None,
+                    custom_icon: None,
                     color: None,
                     hidden: false,
                     collapsed: true,
@@ -874,6 +879,7 @@ fn section(
     let trigger = format!("sidebar/section/{}/header", sec.id);
     let label = sec.title.clone();
     let preview_icon = sidebar_sections::resolve_icon(sec.icon.as_deref());
+    let preview_custom = sec.custom_icon.clone();
 
     let mut header = row()
         .key(trigger.clone())
@@ -912,7 +918,13 @@ fn section(
                 .center_y()
                 .radius(theme::RADIUS_MD)
                 .fill(p.surface_active.ink());
-            if let Some(icon) = preview_icon {
+            if let Some(RowIcon(pixels)) = &preview_custom {
+                pill = pill.child(
+                    el().size(12.0, 12.0)
+                        .radius(2.5)
+                        .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                );
+            } else if let Some(icon) = preview_icon {
                 pill = pill.child(super::glyph(icon, 12.0, icon_color.ink()));
             }
             pill.child(txt(label.clone(), TYPE_MICRO, p.text_primary.ink()))
@@ -938,13 +950,25 @@ fn section(
     }
     if icons_only {
         header = header.center();
-        if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
+        if let Some(RowIcon(pixels)) = &sec.custom_icon {
+            header = header.child(
+                el().size(14.0, 14.0)
+                    .radius(3.0)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
+            );
+        } else if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
             header = header.child(super::glyph(icon, 12.0, icon_color.ink()));
         } else {
             header = header.child(el().w(14.0).h(1.0).fill(p.border_subtle.ink()));
         }
     } else {
-        if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
+        if let Some(RowIcon(pixels)) = &sec.custom_icon {
+            header = header.child(
+                el().size(16.0, 16.0)
+                    .radius(3.0)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
+            );
+        } else if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
             header = header.child(super::glyph(icon, 16.0, icon_color.ink()));
         } else {
             header = header.child(el().w(16.0).h(16.0));
@@ -1458,20 +1482,44 @@ fn row_view(
                 }),
         );
     }
-    line = if let Some(RowIcon(pixels)) = &r.custom_icon {
-        line.child(
-            el().size(icon_px, icon_px)
-                .radius(3.0)
-                .pixels_fit(pixels, rune::SurfaceFit::Fit),
-        )
+    let folder_style = if r.glyph == SidebarGlyph::Folder {
+        if in_recents {
+            r.id.strip_prefix(super::shell::tags::ROW_RECENT_PREFIX)
+                .map(|raw| {
+                    super::shell::icon_overrides::folder::style(s, std::path::Path::new(raw))
+                })
+        } else if pinnable {
+            Some(super::shell::icon_overrides::folder::style(
+                s,
+                std::path::Path::new(&r.id),
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let art = if let Some(RowIcon(pixels)) = &r.custom_icon {
+        el().size(icon_px, icon_px)
+            .radius(3.0)
+            .pixels_fit(pixels, rune::SurfaceFit::Fit)
     } else if let Some(hex) = &r.tag_color
         && let Some(dot_color) = theme::Color::parse_hex(hex)
     {
-        line.child(super::glyph(&super::icons::TAG, icon_px, dot_color.ink()))
+        super::glyph(&super::icons::TAG, icon_px, dot_color.ink())
     } else {
         let icon = r.glyph.icon();
-        line.child(super::glyph(icon, icon_px, icon_fg.ink()))
+        let tint = folder_style
+            .and_then(|st| st.color)
+            .filter(|_| !r.disabled)
+            .map(theme::Color::to_rune)
+            .unwrap_or_else(|| icon_fg.ink());
+        super::glyph(icon, icon_px, tint)
     };
+    line = line.child(match folder_style {
+        Some(style) => style.decorate(art, icon_px, &p),
+        None => art,
+    });
 
     if icons_only {
         // The label is not drawn here, so the tooltip has to name the row.

@@ -185,6 +185,7 @@ fn upsert_section(s: &mut AppState, section_id: &str, title: String, rows: Vec<S
             id: section_id.into(),
             title,
             icon,
+            custom_icon: None,
             color,
             hidden,
             collapsed,

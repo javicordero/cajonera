@@ -785,6 +785,15 @@ pub(crate) fn context_menu_model(s: &AppState) -> MenuView {
             }
         }
         items.push(menu_entry(
+            "edit-folder",
+            t("sidebar.edit_folder"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::EditFolder,
+        ));
+        items.push(menu_entry(
             "customize-folder",
             t("ops.customize_folder"),
             None,
@@ -1034,6 +1043,7 @@ fn needs_disk(cmd: MenuCmd) -> bool {
             | MenuCmd::OpenWith
             | MenuCmd::SetDefaultApp
             | MenuCmd::FindDuplicates
+            | MenuCmd::EditFolder
             | MenuCmd::CustomizeFolder
             | MenuCmd::Properties
             | MenuCmd::CompressMenu
@@ -1392,6 +1402,13 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::RenameSidebarAlias => {
             if let Some(path) = target {
                 super::sidebar_sections::open_rename_alias_dialog(s, path.to_path_buf(), tx);
+            }
+        }
+        MenuCmd::EditFolder => {
+            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                let edit_alias =
+                    arg == Some("alias") || super::sidebar_sections::is_folder_pinned(s, &path);
+                super::sidebar_sections::open_edit_folder_dialog(s, path, edit_alias, tx);
             }
         }
         MenuCmd::HideDevice => {
@@ -1950,8 +1967,7 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::Rename(path),
         text: edit,
-        icon: None,
-        color: None,
+        ..NameDialog::default()
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -1959,14 +1975,14 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
 pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind,
-        text: rune::TextEdit::default(),
-        icon: None,
-        color: None,
+        ..NameDialog::default()
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
 
 pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
+    // Apply any already-finished dialog image normalization before reading the dialog state.
+    super::icon_overrides::poll_icon_job(s);
     let Some(dialog) = s.shell.overlays.name_dialog.clone() else {
         return;
     };
@@ -1981,6 +1997,32 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         focus_file_view(s, tx);
         return;
     }
+    if let NameKind::EditFolder { path, edit_alias } = dialog.kind {
+        if edit_alias {
+            super::sidebar_sections::set_alias(
+                s,
+                &path,
+                (!name.is_empty()).then_some(name.as_str()),
+            );
+        }
+        let style_changed = super::icon_overrides::folder::apply_style(
+            s,
+            &path,
+            dialog.color.as_deref(),
+            dialog.icon.as_deref(),
+        );
+        let image_changed = super::icon_overrides::favorite_icon_key(&path).is_some_and(|key| {
+            super::icon_overrides::apply_file_or_reset(s, &key, dialog.custom_image_file.as_deref())
+        });
+        if style_changed && !image_changed {
+            super::sidebar_sections::rebuild_sections(s);
+        }
+        super::icon_overrides::cancel_dialog_image_job(s);
+        s.shell.overlays.name_dialog = None;
+        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
+        focus_file_view(s, tx);
+        return;
+    }
     if matches!(
         dialog.kind,
         NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
@@ -1991,12 +2033,22 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         }
         match dialog.kind {
             NameKind::NewSidebarSection => {
-                super::sidebar_sections::create_section_with_style(
+                if let Some(id) = super::sidebar_sections::create_section_with_style(
                     s,
                     &name,
                     dialog.icon.as_deref(),
                     dialog.color.as_deref(),
-                );
+                ) && dialog.custom_image_file.is_some()
+                    && let Some(key) = super::icon_overrides::section_icon_key(
+                        &super::sidebar_sections::view_id(&id),
+                    )
+                {
+                    super::icon_overrides::apply_file_or_reset(
+                        s,
+                        &key,
+                        dialog.custom_image_file.as_deref(),
+                    );
+                }
             }
             NameKind::RenameSidebarSection(id) => {
                 super::sidebar_sections::update_section_with_color(
@@ -2006,10 +2058,21 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
                     dialog.icon.as_deref(),
                     dialog.color.as_deref(),
                 );
+                if let Some(key) =
+                    super::icon_overrides::section_icon_key(&super::sidebar_sections::view_id(&id))
+                {
+                    super::icon_overrides::apply_file_or_reset(
+                        s,
+                        &key,
+                        dialog.custom_image_file.as_deref(),
+                    );
+                }
             }
             _ => unreachable!(),
         }
+        super::icon_overrides::cancel_dialog_image_job(s);
         s.shell.overlays.name_dialog = None;
+        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
         focus_file_view(s, tx);
         return;
     }
@@ -2040,7 +2103,8 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         NameKind::NewSidebarSection
         | NameKind::RenameSidebarSection(_)
         | NameKind::Filter(..)
-        | NameKind::RenameSidebarAlias(_) => unreachable!(),
+        | NameKind::RenameSidebarAlias(_)
+        | NameKind::EditFolder { .. } => unreachable!(),
     }
     s.shell.overlays.name_dialog = None;
     focus_file_view(s, tx);

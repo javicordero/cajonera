@@ -343,6 +343,19 @@ fn verify_after_copy_toggle(s: &AppState, appearance: theme::Appearance) -> El {
 }
 // ---- operations, dialogs and the context menu ---------------------------------------
 
+fn close_name_dialog(s: &mut AppState) {
+    super::icon_overrides::cancel_dialog_image_job(s);
+    if let Some(dialog) = s.shell.overlays.name_dialog.take() {
+        super::icon_overrides::cleanup_unreferenced_files(s, &dialog.staged_images);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IconTileBehavior {
+    clear_custom_image: bool,
+    refocus_field: bool,
+}
+
 fn section_icon_tile(
     look: rune_settings::Look,
     key: String,
@@ -350,6 +363,7 @@ fn section_icon_tile(
     icon_ref: &'static rune::Icon,
     selected: bool,
     target_icon: Option<&'static str>,
+    behavior: IconTileBehavior,
 ) -> El {
     let fg = if selected { look.accent } else { look.muted };
     let bg = if selected {
@@ -366,7 +380,7 @@ fn section_icon_tile(
     row()
         .key(key)
         .grow(1.0)
-        .h(36.0)
+        .h(34.0)
         .center()
         .radius(6.0)
         .fill(bg)
@@ -385,32 +399,137 @@ fn section_icon_tile(
         .focus_ring(1.5, 1.0, look.accent)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if behavior.clear_custom_image {
+                super::icon_overrides::cancel_dialog_image_job(s);
+            }
             if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
                 dialog.icon = target_icon.map(str::to_owned);
+                if behavior.clear_custom_image {
+                    dialog.custom_image_file = None;
+                    dialog.custom_image_preview = None;
+                }
             }
-            tx.focus("name-dialog/field", false);
+            if behavior.refocus_field {
+                tx.focus("name-dialog/field", false);
+            }
         })
         .child(super::glyph(icon_ref, 16.0, fg))
 }
 
-fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El {
-    let selected_label = selected
-        .and_then(|id| {
-            super::sidebar_sections::SECTION_ICONS
-                .iter()
-                .find(|entry| entry.id == id)
-        })
-        .map(|entry| t(entry.label_key))
-        .unwrap_or_else(|| t("sidebar.icon_none"));
+fn custom_image_picker(look: rune_settings::Look, dialog: &NameDialog) -> El {
+    let has_image = dialog.custom_image_file.is_some();
+    let status = if has_image {
+        t("sidebar.custom_image_active")
+    } else {
+        t("sidebar.icon_none")
+    };
+    let mut controls = row().w_full().px(12.0).py(8.0).gap(8.0).center_y();
+    if let Some(crate::views::sidebar::RowIcon(pixels)) = &dialog.custom_image_preview {
+        controls = controls.child(
+            el().key("name-dialog/custom-image-preview")
+                .size(24.0, 24.0)
+                .radius(5.0)
+                .pixels_fit(pixels, rune::SurfaceFit::Fit),
+        );
+    } else {
+        controls = controls.child(
+            row()
+                .size(24.0, 24.0)
+                .center()
+                .radius(5.0)
+                .fill(look.background)
+                .border(1.0, look.border.alpha(0.7))
+                .child(super::glyph(&icons::PHOTO, 14.0, look.muted)),
+        );
+    }
+    controls = controls
+        .child(
+            rune::text(status)
+                .font(rune_settings::BODY.family(look.family))
+                .color(if has_image { look.text } else { look.muted })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            look.button(&t("sidebar.choose_image"), false)
+                .key("name-dialog/choose-image")
+                .h(28.0)
+                .on_press(|s: &mut AppState, _: &mut Tx| {
+                    super::icon_overrides::open_pick_dialog_image(s);
+                }),
+        );
+    if has_image {
+        controls = controls.child(
+            look.button(&t("sidebar.reset_image"), false)
+                .key("name-dialog/reset-image")
+                .h(28.0)
+                .on_press(|s: &mut AppState, _: &mut Tx| {
+                    super::icon_overrides::cancel_dialog_image_job(s);
+                    if let Some(d) = s.shell.overlays.name_dialog.as_mut() {
+                        d.custom_image_file = None;
+                        d.custom_image_preview = None;
+                    }
+                }),
+        );
+    }
+    rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+        .key("name-dialog/image-picker")
+        .child(
+            row().w_full().px(14.0).py(6.0).gap(8.0).center_y().child(
+                rune::text(t("sidebar.custom_image"))
+                    .font(rune_settings::CAPTION.family(look.family))
+                    .color(look.muted)
+                    .grow(1.0),
+            ),
+        )
+        .child(rune_settings::divider(look.border.alpha(0.6)))
+        .child(controls)
+}
 
+fn section_icon_picker(
+    look: rune_settings::Look,
+    selected: Option<&str>,
+    is_folder: bool,
+    has_custom_image: bool,
+    refocus_field: bool,
+) -> El {
+    let title = if is_folder {
+        t("dialog.properties.folder_badge")
+    } else {
+        t("sidebar.icon")
+    };
+    let effective_selected = if !is_folder && has_custom_image {
+        None
+    } else {
+        selected
+    };
+    let selected_label = if !is_folder && has_custom_image {
+        t("sidebar.custom_image_active")
+    } else {
+        selected
+            .and_then(|id| {
+                super::sidebar_sections::SECTION_ICONS
+                    .iter()
+                    .find(|entry| entry.id == id)
+            })
+            .map(|entry| t(entry.label_key))
+            .unwrap_or_else(|| t("sidebar.icon_none"))
+    };
+
+    let behavior = IconTileBehavior {
+        clear_custom_image: !is_folder,
+        refocus_field,
+    };
     let mut tiles: Vec<El> = Vec::with_capacity(super::sidebar_sections::SECTION_ICONS.len() + 1);
     tiles.push(section_icon_tile(
         look,
         "name-dialog/icon/none".into(),
         t("sidebar.icon_none"),
         &icons::BAN,
-        selected.is_none(),
+        effective_selected.is_none() && (is_folder || !has_custom_image),
         None,
+        behavior,
     ));
     for entry in super::sidebar_sections::SECTION_ICONS {
         tiles.push(section_icon_tile(
@@ -418,15 +537,16 @@ fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El 
             format!("name-dialog/icon/{}", entry.id),
             t(entry.label_key),
             entry.icon,
-            selected == Some(entry.id),
+            effective_selected == Some(entry.id),
             Some(entry.id),
+            behavior,
         ));
     }
 
-    let mut grid = col().w_full().px(12.0).py(10.0).gap(6.0);
+    let mut grid = col().w_full().px(12.0).py(8.0).gap(5.0);
     const ICON_COLS: usize = 8;
     for chunk in tiles.chunks(ICON_COLS) {
-        let mut line = row().w_full().gap(6.0);
+        let mut line = row().w_full().gap(5.0);
         for tile in chunk.iter().cloned() {
             line = line.child(tile);
         }
@@ -442,11 +562,11 @@ fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El 
             row()
                 .w_full()
                 .px(14.0)
-                .py(7.0)
+                .py(6.0)
                 .gap(8.0)
                 .center_y()
                 .child(
-                    rune::text(t("sidebar.icon"))
+                    rune::text(title)
                         .font(rune_settings::CAPTION.family(look.family))
                         .color(look.muted)
                         .grow(1.0),
@@ -461,7 +581,17 @@ fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El 
         .child(grid)
 }
 
-fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El {
+fn section_color_picker(
+    look: rune_settings::Look,
+    selected: Option<&str>,
+    is_folder: bool,
+    refocus_field: bool,
+) -> El {
+    let title = if is_folder {
+        t("dialog.properties.folder_color")
+    } else {
+        t("sidebar.color")
+    };
     let selected_label = selected
         .and_then(|hex| {
             super::sidebar_sections::COLOR_SWATCHES
@@ -472,7 +602,7 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
         .or_else(|| selected.map(str::to_owned))
         .unwrap_or_else(|| t("sidebar.color_default"));
 
-    let mut swatches = row().w_full().px(12.0).py(10.0).gap(6.0).center_y();
+    let mut swatches = row().w_full().px(12.0).py(8.0).gap(6.0).center_y();
     let default_selected = selected.is_none();
     swatches = swatches.child(
         row()
@@ -495,11 +625,13 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
             .help(t("sidebar.color_default"))
             .a11y_selected(default_selected)
             .cursor(rune::Cursor::Pointer)
-            .on_press(|s: &mut AppState, tx: &mut Tx| {
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
                     dialog.color = None;
                 }
-                tx.focus("name-dialog/field", false);
+                if refocus_field {
+                    tx.focus("name-dialog/field", false);
+                }
             })
             .child(super::glyph(&icons::BAN, 12.0, look.muted)),
     );
@@ -536,7 +668,9 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
                     if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
                         dialog.color = Some(hex_owned.clone());
                     }
-                    tx.focus("name-dialog/field", false);
+                    if refocus_field {
+                        tx.focus("name-dialog/field", false);
+                    }
                 }),
         );
     }
@@ -547,11 +681,11 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
             row()
                 .w_full()
                 .px(14.0)
-                .py(7.0)
+                .py(6.0)
                 .gap(8.0)
                 .center_y()
                 .child(
-                    rune::text(t("sidebar.color"))
+                    rune::text(title)
                         .font(rune_settings::CAPTION.family(look.family))
                         .color(look.muted)
                         .grow(1.0),
@@ -708,13 +842,39 @@ pub(super) fn name_dialog_overlay(
         dialog.kind,
         NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
     );
+    let folder_edit_alias = match &dialog.kind {
+        NameKind::EditFolder { edit_alias, .. } => Some(*edit_alias),
+        _ => None,
+    };
+    let is_folder = folder_edit_alias.is_some();
+    let has_text_field = !is_folder || folder_edit_alias == Some(true);
     let selected_icon = dialog.icon.as_deref();
     let selected_color = dialog.color.as_deref();
+    let has_custom_image = dialog.custom_image_file.is_some();
     let preview_icon_color = selected_color
         .and_then(theme::Color::parse_hex)
         .or_else(|| sidebar_accent.and_then(theme::Color::parse_hex))
         .map(theme::Color::to_rune)
         .unwrap_or(look.accent);
+
+    let folder_preview_art = || -> El {
+        let base_color = selected_color
+            .and_then(theme::Color::parse_hex)
+            .unwrap_or_else(|| p.icon_accent());
+        let style = super::icon_overrides::folder::FolderStyle {
+            color: Some(base_color),
+            badge: super::sidebar_sections::resolve_icon(selected_icon),
+        };
+        let art = if let Some(crate::views::sidebar::RowIcon(pixels)) = &dialog.custom_image_preview
+        {
+            el().size(20.0, 20.0)
+                .radius(4.0)
+                .pixels_fit(pixels, rune::SurfaceFit::Fit)
+        } else {
+            super::glyph(&icons::FOLDER_SOLID, 20.0, base_color.ink())
+        };
+        style.decorate(art, 20.0, &p)
+    };
 
     let mut input = name_field(dialog, appearance);
     if let NameKind::Filter(mode, ..) = dialog.kind {
@@ -727,6 +887,12 @@ pub(super) fn name_dialog_overlay(
     }
     if is_section {
         input = input.placeholder(t("sidebar.section_name_placeholder"), look.muted);
+    } else if let NameKind::EditFolder { path, .. } = &dialog.kind {
+        let fallback = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        input = input.placeholder(fallback, look.muted);
     }
 
     let mut input_box = row()
@@ -739,8 +905,18 @@ pub(super) fn name_dialog_overlay(
         .radius(6.0)
         .fill(look.background)
         .border(1.0, look.border);
-    if is_section && let Some(icon_ref) = super::sidebar_sections::resolve_icon(selected_icon) {
-        input_box = input_box.child(super::glyph(icon_ref, 14.0, preview_icon_color));
+    if is_section {
+        if let Some(crate::views::sidebar::RowIcon(pixels)) = &dialog.custom_image_preview {
+            input_box = input_box.child(
+                el().size(16.0, 16.0)
+                    .radius(3.0)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit),
+            );
+        } else if let Some(icon_ref) = super::sidebar_sections::resolve_icon(selected_icon) {
+            input_box = input_box.child(super::glyph(icon_ref, 14.0, preview_icon_color));
+        }
+    } else if is_folder {
+        input_box = input_box.child(folder_preview_art());
     }
     let input_box = input_box.child(input);
 
@@ -748,7 +924,7 @@ pub(super) fn name_dialog_overlay(
         look.toned(&t("common.cancel"), rune_settings::Tone::Quiet)
             .key("name-dialog/cancel"),
         |s: &mut AppState, tx: &mut Tx| {
-            s.shell.overlays.name_dialog = None;
+            close_name_dialog(s);
             focus_file_view(s, tx);
         },
     );
@@ -759,7 +935,7 @@ pub(super) fn name_dialog_overlay(
         |s: &mut AppState, tx: &mut Tx| commit_name_dialog(s, tx),
     );
 
-    let mut body = col().w_full().gap(12.0);
+    let mut body = col().w_full().gap(10.0);
     if is_section {
         let name_group =
             rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
@@ -769,11 +945,64 @@ pub(super) fn name_dialog_overlay(
                     look.family,
                 ))
                 .child(rune_settings::divider(look.border.alpha(0.6)))
-                .child(col().w_full().px(12.0).py(10.0).child(input_box));
+                .child(col().w_full().px(12.0).py(8.0).child(input_box));
         body = body
             .child(name_group)
-            .child(section_icon_picker(look, selected_icon))
-            .child(section_color_picker(look, selected_color));
+            .child(custom_image_picker(look, dialog))
+            .child(section_icon_picker(
+                look,
+                selected_icon,
+                false,
+                has_custom_image,
+                true,
+            ))
+            .child(section_color_picker(look, selected_color, false, true));
+    } else if is_folder {
+        let top_group = if folder_edit_alias == Some(true) {
+            rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+                .child(rune_settings::header(
+                    &t("sidebar.folder_alias"),
+                    look.muted,
+                    look.family,
+                ))
+                .child(rune_settings::divider(look.border.alpha(0.6)))
+                .child(col().w_full().px(12.0).py(8.0).child(input_box))
+        } else {
+            rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0).child(
+                row()
+                    .key("name-dialog/folder-preview")
+                    .w_full()
+                    .px(12.0)
+                    .py(10.0)
+                    .gap(10.0)
+                    .center_y()
+                    .child(folder_preview_art())
+                    .child(
+                        rune::text(dialog.text.text.clone())
+                            .font(rune_settings::BODY.family(look.family))
+                            .color(look.text)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    ),
+            )
+        };
+        body = body
+            .child(top_group)
+            .child(custom_image_picker(look, dialog))
+            .child(section_icon_picker(
+                look,
+                selected_icon,
+                true,
+                has_custom_image,
+                has_text_field,
+            ))
+            .child(section_color_picker(
+                look,
+                selected_color,
+                true,
+                has_text_field,
+            ));
     } else {
         if let NameKind::Filter(mode, names, error) = &dialog.kind {
             if !names.is_empty() && *mode == "load" {
@@ -831,7 +1060,7 @@ pub(super) fn name_dialog_overlay(
                 .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.32))
                 .role("dialog")
                 .label(title.clone())
-                .modal(true, |s: &mut AppState| s.shell.overlays.name_dialog = None)
+                .modal(true, close_name_dialog)
                 .child(
                     rune::text(title)
                         .font(rune_settings::TITLE.family(look.family))
@@ -1946,7 +2175,7 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "cut" => &icons::CUT,
         "copy" | "copy-path" | "copy-path-as" => &icons::COPY,
         "paste" => &icons::PASTE,
-        "rename" | "rename-alias" | "section-rename" => &icons::RENAME,
+        "rename" | "rename-alias" | "section-rename" | "edit-folder" => &icons::RENAME,
         "share" => &icons::SHARE,
         "trash" | "delete" | "trash-delete" | "trash-empty" => &icons::TRASH,
         "customize-folder" => &rune_kit::glyphs::FILE_IMAGE,

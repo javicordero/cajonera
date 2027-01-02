@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "Ela continuará automaticamente ao reconectar.",
   "ops.waiting.another_hint": "Nada será gravado no outro disco.",
   "view.error.missing": "Esta pasta não existe mais ou o disco dela não está conectado",
-  "view.away.hint": "Esta pasta será atualizada automaticamente ao reconectar."
+  "view.away.hint": "Esta pasta será atualizada automaticamente ao reconectar.",
+  "sidebar.edit_folder": "Editar pasta…",
+  "sidebar.edit_folder_title": "Editar pasta",
+  "sidebar.folder_alias": "Apelido",
+  "sidebar.custom_image": "Imagem local",
+  "sidebar.custom_image_active": "Imagem local",
+  "sidebar.choose_image": "Escolher imagem…",
+  "sidebar.reset_image": "Redefinir"
 }

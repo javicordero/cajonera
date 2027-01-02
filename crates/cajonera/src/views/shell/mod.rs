@@ -183,6 +183,8 @@ pub enum MenuCmd {
     RemoveSectionFolder,
     /// Open the dialog to rename the custom display alias for pinned folder `target`.
     RenameSidebarAlias,
+    /// Open the unified quick folder appearance/alias editor for `target` (or cursor folder).
+    EditFolder,
     /// Hide the device identified by `arg` (icon key / UUID / mount point) from the sidebar.
     HideDevice,
     /// Unhide the device identified by `arg` (icon key / UUID / mount point) in the sidebar.
@@ -471,19 +473,34 @@ pub enum NameKind {
     RenameSidebarSection(String),
     /// Set or clear the custom display alias for a pinned sidebar folder.
     RenameSidebarAlias(PathBuf),
+    /// Unified quick editor for a folder's appearance (color, badge, local image) and optional sidebar alias.
+    EditFolder {
+        path: PathBuf,
+        edit_alias: bool,
+    },
 }
 
-/// The dialog behind Rename, New Folder/File, and custom sidebar section creation/editing.
+/// The dialog behind Rename, New Folder/File, custom sidebar sections, and quick folder editing.
 #[derive(Clone, Debug, Default)]
 pub struct NameDialog {
     /// Commit target.
     pub kind: NameKind,
     /// Text being typed.
     pub text: rune::TextEdit,
-    /// Optional built-in icon id (used by custom sidebar sections).
+    /// Optional built-in icon id (sections) or badge icon id (folders).
     pub icon: Option<String>,
-    /// Optional hex color (`#RRGGBB`) for the section header icon (used by custom sidebar sections).
+    /// Optional hex color (`#RRGGBB`) for the section header icon or folder glyph.
     pub color: Option<String>,
+    /// Optional normalized PNG file name staged as a custom local image.
+    pub custom_image_file: Option<String>,
+    /// Decoded pixels of `custom_image_file` for live preview in the dialog.
+    pub custom_image_preview: Option<sidebar::RowIcon>,
+    /// Newly normalized PNG file names produced during this dialog session,
+    /// cleaned up on cancel/commit when unreferenced.
+    pub staged_images: Vec<String>,
+    /// Token of the currently in-flight image normalization job for this dialog,
+    /// preventing stale worker completions from overwriting newer edits or dialogs.
+    pub pending_image_token: Option<u64>,
 }
 
 /// Active navigation tab inside the Sidebar Properties modal.
@@ -525,6 +542,7 @@ impl NameDialog {
             NameKind::NewSidebarSection => t("sidebar.new_section"),
             NameKind::RenameSidebarSection(_) => t("sidebar.edit_section"),
             NameKind::RenameSidebarAlias(_) => t("sidebar.rename_alias_title"),
+            NameKind::EditFolder { .. } => t("sidebar.edit_folder_title"),
         }
     }
 }

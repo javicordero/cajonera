@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "Wird automatisch fortgesetzt, sobald es wieder verbunden ist.",
   "ops.waiting.another_hint": "Auf das andere Laufwerk wird nichts geschrieben.",
   "view.error.missing": "Dieser Ordner existiert nicht mehr oder sein Laufwerk ist nicht verbunden",
-  "view.away.hint": "Dieser Ordner wird nach dem Verbinden automatisch aktualisiert."
+  "view.away.hint": "Dieser Ordner wird nach dem Verbinden automatisch aktualisiert.",
+  "sidebar.edit_folder": "Ordner bearbeiten…",
+  "sidebar.edit_folder_title": "Ordner bearbeiten",
+  "sidebar.folder_alias": "Alias",
+  "sidebar.custom_image": "Lokales Bild",
+  "sidebar.custom_image_active": "Lokales Bild",
+  "sidebar.choose_image": "Bild wählen…",
+  "sidebar.reset_image": "Zurücksetzen"
 }

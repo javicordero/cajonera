@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "再接続されると自動的に再開します。",
   "ops.waiting.another_hint": "別のドライブには何も書き込まれません。",
   "view.error.missing": "このフォルダーはもう存在しないか、ディスクが接続されていません",
-  "view.away.hint": "再接続されると、このフォルダーは自動的に更新されます。"
+  "view.away.hint": "再接続されると、このフォルダーは自動的に更新されます。",
+  "sidebar.edit_folder": "フォルダーを編集…",
+  "sidebar.edit_folder_title": "フォルダーを編集",
+  "sidebar.folder_alias": "別名",
+  "sidebar.custom_image": "ローカル画像",
+  "sidebar.custom_image_active": "ローカル画像",
+  "sidebar.choose_image": "画像を選択…",
+  "sidebar.reset_image": "リセット"
 }

@@ -1517,5 +1517,12 @@
   "ops.waiting.hint": "Elle reprendra automatiquement dès la reconnexion.",
   "ops.waiting.another_hint": "Rien ne sera écrit sur l’autre disque.",
   "view.error.missing": "Ce dossier n’existe plus ou son disque n’est pas connecté",
-  "view.away.hint": "Ce dossier s’actualisera automatiquement à la reconnexion."
+  "view.away.hint": "Ce dossier s’actualisera automatiquement à la reconnexion.",
+  "sidebar.edit_folder": "Modifier le dossier…",
+  "sidebar.edit_folder_title": "Modifier le dossier",
+  "sidebar.folder_alias": "Alias",
+  "sidebar.custom_image": "Image locale",
+  "sidebar.custom_image_active": "Image locale",
+  "sidebar.choose_image": "Choisir une image…",
+  "sidebar.reset_image": "Réinitialiser"
 }
