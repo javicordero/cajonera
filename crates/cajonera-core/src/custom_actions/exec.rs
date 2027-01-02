@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use crate::terminal::shell_quote;
 
-use super::{ActionContext, ActionItem, CustomAction, SelectionRule};
+use super::{ActionContext, ActionItem, ActionSource, CustomAction, SelectionRule};
 
 /// Longest error line kept from a failed command.
 const STDERR_LINE_MAX: usize = 300;
@@ -167,10 +167,32 @@ pub enum ExecutionOutcome {
     NotStarted(StartError),
 }
 
+/// Placeholder expansion flavor: Nemo `.action` vs Freedesktop/KDE `.desktop`.
+#[derive(Clone, Copy)]
+enum ExpandFlavor<'a> {
+    UserAction,
+    KdeServiceMenu {
+        name: &'a str,
+        path: &'a Path,
+        icon: Option<&'a str>,
+    },
+}
+
+/// Display label for `action` in `ctx`.
+///
+/// User `.action` labels support placeholders (`%f`, `%p`, etc.); KDE Service Menu
+/// labels are already translated desktop entry names and are shown verbatim.
+pub fn display_name(action: &CustomAction, ctx: &ActionContext) -> String {
+    match action.source {
+        ActionSource::UserAction => expand_name(&action.name, ctx),
+        ActionSource::KdeServiceMenu => action.name.clone(),
+    }
+}
+
 /// Expand placeholders in an action's display `Name=`.
 pub fn expand_name(template: &str, ctx: &ActionContext) -> String {
     substitute(template, |code| {
-        let mut values = placeholder_values(code, ctx)?;
+        let mut values = placeholder_values(code, ctx, ExpandFlavor::UserAction)?;
         let shortened = values.len() > LABEL_ITEMS_MAX;
         values.truncate(LABEL_ITEMS_MAX);
         let mut label = values.join(", ");
@@ -181,17 +203,39 @@ pub fn expand_name(template: &str, ctx: &ActionContext) -> String {
     })
 }
 
-/// Tokenize `exec` and safely expand placeholders into an argv list.
+/// Tokenize `exec` and safely expand placeholders into an argv list (Nemo `.action` rules).
 pub fn expand_exec(exec: &str, ctx: &ActionContext) -> Result<ExpandedCommand, ExecError> {
     expand_tokens(&tokenize_exec(exec, !cfg!(windows))?, ctx)
 }
 
-/// Expand the command of `action`. `<script.sh %F>` runs a program from the folder of the
-/// action file, as in Nemo.
+/// Expand the command of `action`.
+///
+/// For user `.action` files, `<script.sh %F>` runs a program from the folder of the
+/// action file, as in Nemo. For KDE Service Menus, freedesktop/KDE placeholders
+/// (`%f`, `%F`, `%u`, `%U`, `%d`, `%D`, `%n`, `%N`, `%i`, `%c`, `%k`) are expanded
+/// with POSIX-style escaping.
 pub fn expand_action(
     action: &CustomAction,
     ctx: &ActionContext,
 ) -> Result<ExpandedCommand, ExecError> {
+    if action.source == ActionSource::KdeServiceMenu {
+        let flavor = ExpandFlavor::KdeServiceMenu {
+            name: &action.name,
+            path: &action.path,
+            icon: action.icon.as_deref(),
+        };
+        let effective = if ctx.selection.is_empty() && action.selection != SelectionRule::None {
+            Some(ActionContext {
+                current_dir: ctx.current_dir.clone(),
+                selection: super::matching::effective_selection(action, ctx),
+            })
+        } else {
+            None
+        };
+        let target_ctx = effective.as_ref().unwrap_or(ctx);
+        return expand_tokens_with_flavor(&tokenize_exec(&action.exec, true)?, target_ctx, flavor);
+    }
+
     let Some(line) = action
         .exec
         .trim()
@@ -219,13 +263,23 @@ pub(super) fn expand_tokens(
     tokens: &[String],
     ctx: &ActionContext,
 ) -> Result<ExpandedCommand, ExecError> {
-    let has_placeholders = tokens.iter().any(|token| contains_placeholder(token));
+    expand_tokens_with_flavor(tokens, ctx, ExpandFlavor::UserAction)
+}
+
+fn expand_tokens_with_flavor(
+    tokens: &[String],
+    ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
+) -> Result<ExpandedCommand, ExecError> {
+    let has_placeholders = tokens
+        .iter()
+        .any(|token| contains_placeholder(token, flavor));
     let paths = std::iter::once(&ctx.current_dir).chain(ctx.selection.iter().map(|i| &i.path));
     if has_placeholders && paths.into_iter().any(|path| path.to_str().is_none()) {
         return Err(ExecError::NotUnicode);
     }
 
-    refuse_interpreter_code(tokens)?;
+    refuse_interpreter_code(tokens, flavor)?;
     let shell = tokens
         .iter()
         .enumerate()
@@ -240,13 +294,13 @@ pub(super) fn expand_tokens(
 
     match shell {
         Some((idx, ShellKind::Posix { fish })) => {
-            let script_idx = posix_script_index(tokens, idx, fish)?;
+            let script_idx = posix_script_index(tokens, idx, fish, flavor)?;
             for (i, token) in tokens.iter().enumerate() {
                 if Some(i) == script_idx {
                     script = argv.len().checked_sub(1);
-                    argv.push(expand_posix_script(token, ctx, fish)?);
+                    argv.push(expand_posix_script(token, ctx, fish, flavor)?);
                 } else {
-                    expand_argv_token(token, ctx, &mut argv);
+                    expand_argv_token(token, ctx, flavor, &mut argv);
                 }
             }
         }
@@ -254,7 +308,7 @@ pub(super) fn expand_tokens(
             // `cmd` and PowerShell join everything after their command option again, so
             // the script is the rest of the line and not one argument.
             let parts = match kind {
-                ShellKind::Cmd => split_cmd(tokens),
+                ShellKind::Cmd => split_cmd(tokens, flavor),
                 ShellKind::PowerShell => split_powershell(tokens),
                 _ => None,
             };
@@ -262,9 +316,9 @@ pub(super) fn expand_tokens(
                 Some(ShellParts::Script { mut args, code }) if idx == 0 => {
                     let code = if kind == ShellKind::Cmd {
                         cmd_script = true;
-                        expand_cmd_script(&code, ctx)?
+                        expand_cmd_script(&code, ctx, flavor)?
                     } else {
-                        expand_powershell_script(&code, ctx)?
+                        expand_powershell_script(&code, ctx, flavor)?
                     };
                     argv.append(&mut args);
                     script = argv.len().checked_sub(1);
@@ -272,7 +326,7 @@ pub(super) fn expand_tokens(
                 }
                 Some(ShellParts::File) if idx == 0 => {
                     for token in tokens {
-                        expand_argv_token(token, ctx, &mut argv);
+                        expand_argv_token(token, ctx, flavor, &mut argv);
                     }
                 }
                 _ if has_placeholders => return Err(ExecError::UnsafeShell(tokens[idx].clone())),
@@ -281,7 +335,7 @@ pub(super) fn expand_tokens(
         }
         _ => {
             for token in tokens {
-                expand_argv_token(token, ctx, &mut argv);
+                expand_argv_token(token, ctx, flavor, &mut argv);
             }
         }
     }
@@ -302,7 +356,7 @@ pub(super) fn expand_tokens(
 pub fn preview_command(action: &CustomAction) -> CommandPreview {
     let ctx = sample_context(action);
     CommandPreview {
-        display_name: expand_name(&action.name, &ctx),
+        display_name: display_name(action, &ctx),
         command: expand_action(action, &ctx),
     }
 }
@@ -615,17 +669,49 @@ fn substitute(template: &str, mut value: impl FnMut(char) -> Option<String>) -> 
 }
 
 /// The values of a placeholder, or `None` when `code` is not one.
-fn placeholder_values(code: char, ctx: &ActionContext) -> Option<Vec<String>> {
+fn placeholder_values(
+    code: char,
+    ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
+) -> Option<Vec<String>> {
     let items = |value: fn(&ActionItem) -> String| ctx.selection.iter().map(value).collect();
-    Some(match code {
-        'F' => items(|item| item.path.to_string_lossy().into_owned()),
-        'U' => items(|item| path_to_file_uri(&item.path)),
-        'f' => vec![first_file_name(ctx)],
-        'e' => vec![first_file_stem(ctx)],
-        'P' => vec![ctx.current_dir.to_string_lossy().into_owned()],
-        'p' => vec![current_dir_name(ctx)],
-        _ => return None,
-    })
+    match flavor {
+        ExpandFlavor::UserAction => Some(match code {
+            'F' => items(|item| item.path.to_string_lossy().into_owned()),
+            'U' => items(|item| path_to_file_uri(&item.path)),
+            'f' => vec![first_file_name(ctx)],
+            'e' => vec![first_file_stem(ctx)],
+            'P' => vec![ctx.current_dir.to_string_lossy().into_owned()],
+            'p' => vec![current_dir_name(ctx)],
+            _ => return None,
+        }),
+        ExpandFlavor::KdeServiceMenu { name, path, icon } => Some(match code {
+            'F' => items(|item| item.path.to_string_lossy().into_owned()),
+            'U' => items(|item| path_to_file_uri(&item.path)),
+            'D' => ctx
+                .selection
+                .iter()
+                .map(|item| item_parent_dir(item, &ctx.current_dir))
+                .collect(),
+            'N' => items(|item| {
+                item.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            }),
+            'f' => vec![first_full_path(ctx)],
+            'u' => vec![first_file_uri(ctx)],
+            'd' => vec![first_parent_dir(ctx)],
+            'n' => vec![first_file_name(ctx)],
+            'c' => vec![name.to_owned()],
+            'k' => vec![path.to_string_lossy().into_owned()],
+            'i' => match icon.filter(|s| !s.is_empty()) {
+                Some(icon_name) => vec!["--icon".to_owned(), icon_name.to_owned()],
+                None => Vec::new(),
+            },
+            _ => return None,
+        }),
+    }
 }
 
 fn contains_code(token: &str, wanted: &[char]) -> bool {
@@ -638,28 +724,64 @@ fn contains_code(token: &str, wanted: &[char]) -> bool {
     found
 }
 
-fn contains_placeholder(token: &str) -> bool {
-    contains_code(token, &['F', 'U', 'f', 'e', 'P', 'p'])
+fn contains_placeholder(token: &str, flavor: ExpandFlavor<'_>) -> bool {
+    match flavor {
+        ExpandFlavor::UserAction => contains_code(token, &['F', 'U', 'f', 'e', 'P', 'p']),
+        ExpandFlavor::KdeServiceMenu { .. } => contains_code(
+            token,
+            &['F', 'U', 'D', 'N', 'f', 'u', 'd', 'n', 'c', 'k', 'i'],
+        ),
+    }
 }
 
-/// Expand one direct-argv token. `%F` and `%U` expand into one argument per selected item.
-fn expand_argv_token(token: &str, ctx: &ActionContext, out: &mut Vec<String>) {
-    if !contains_code(token, &['F', 'U']) {
+fn multi_codes(flavor: ExpandFlavor<'_>) -> &'static [char] {
+    match flavor {
+        ExpandFlavor::UserAction => &['F', 'U'],
+        ExpandFlavor::KdeServiceMenu { .. } => &['F', 'U', 'D', 'N'],
+    }
+}
+
+/// Expand one direct-argv token. Multi-item placeholders (`%F`, `%U`, and `%D`/`%N` for
+/// KDE Service Menus) expand into one argument per selected item; `%i` expands to
+/// `["--icon", name]` or nothing.
+fn expand_argv_token(
+    token: &str,
+    ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
+    out: &mut Vec<String>,
+) {
+    if matches!(flavor, ExpandFlavor::KdeServiceMenu { .. }) && token == "%i" {
+        if let Some(values) = placeholder_values('i', ctx, flavor) {
+            out.extend(values);
+        }
+        return;
+    }
+    let multi = multi_codes(flavor);
+    if !contains_code(token, multi) {
         out.push(substitute(token, |code| {
-            placeholder_values(code, ctx).map(|values| values.concat())
+            placeholder_values(code, ctx, flavor).map(|values| values.join(" "))
         }));
         return;
     }
-    if ctx.selection.is_empty() && !matches!(token, "%F" | "%U") {
+    if ctx.selection.is_empty() && !matches!(token, "%F" | "%U" | "%D" | "%N") {
         out.push(substitute(token, |code| {
-            placeholder_values(code, ctx).map(|values| values.concat())
+            placeholder_values(code, ctx, flavor).map(|values| values.join(" "))
         }));
     }
     for item in &ctx.selection {
         out.push(substitute(token, |code| match code {
             'F' => Some(item.path.to_string_lossy().into_owned()),
             'U' => Some(path_to_file_uri(&item.path)),
-            _ => placeholder_values(code, ctx).map(|values| values.concat()),
+            'D' if matches!(flavor, ExpandFlavor::KdeServiceMenu { .. }) => {
+                Some(item_parent_dir(item, &ctx.current_dir))
+            }
+            'N' if matches!(flavor, ExpandFlavor::KdeServiceMenu { .. }) => Some(
+                item.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
+            _ => placeholder_values(code, ctx, flavor).map(|values| values.join(" ")),
         }));
     }
 }
@@ -696,6 +818,7 @@ fn posix_script_index(
     tokens: &[String],
     shell: usize,
     fish: bool,
+    flavor: ExpandFlavor<'_>,
 ) -> Result<Option<usize>, ExecError> {
     let mut command = false;
     let mut takes_value = false;
@@ -710,7 +833,7 @@ fn posix_script_index(
             return Ok(command.then_some(idx));
         }
         // `fish --command=...` and the like hold code in the option itself.
-        if contains_placeholder(arg) {
+        if contains_placeholder(arg, flavor) {
             return Err(ExecError::UnsafeShell(tokens[shell].clone()));
         }
         if arg.starts_with("--") {
@@ -752,7 +875,7 @@ fn interpreter(token: &str) -> Option<Interpreter> {
 
 /// Refuse a placeholder inside the code of an interpreter: a name would become part of
 /// it. Arguments after the code are fine.
-fn refuse_interpreter_code(tokens: &[String]) -> Result<(), ExecError> {
+fn refuse_interpreter_code(tokens: &[String], flavor: ExpandFlavor<'_>) -> Result<(), ExecError> {
     for (idx, token) in tokens.iter().enumerate() {
         let Some(interpreter) = interpreter(token) else {
             continue;
@@ -763,7 +886,7 @@ fn refuse_interpreter_code(tokens: &[String]) -> Result<(), ExecError> {
         for arg in &tokens[idx + 1..] {
             let is_code = std::mem::take(&mut code);
             let is_value = std::mem::take(&mut value);
-            if is_code && contains_placeholder(arg) {
+            if is_code && contains_placeholder(arg, flavor) {
                 return refused();
             }
             if arg.len() < 2 || !arg.starts_with('-') {
@@ -776,7 +899,7 @@ fn refuse_interpreter_code(tokens: &[String]) -> Result<(), ExecError> {
             if let Some(long) = arg.strip_prefix("--") {
                 let name = long.split('=').next().unwrap_or_default();
                 let is_code = matches!(name, "eval" | "print");
-                if is_code && contains_placeholder(arg) {
+                if is_code && contains_placeholder(arg, flavor) {
                     return refused();
                 }
                 code = is_code && !long.contains('=');
@@ -784,7 +907,7 @@ fn refuse_interpreter_code(tokens: &[String]) -> Result<(), ExecError> {
                 continue;
             }
             if let Some(at) = arg.find(|c| interpreter.code.contains(c)) {
-                if contains_placeholder(&arg[at + 1..]) {
+                if contains_placeholder(&arg[at + 1..], flavor) {
                     return refused();
                 }
                 code = at + 1 == arg.len();
@@ -802,7 +925,7 @@ enum ShellParts {
     File,
 }
 
-fn split_cmd(tokens: &[String]) -> Option<ShellParts> {
+fn split_cmd(tokens: &[String], flavor: ExpandFlavor<'_>) -> Option<ShellParts> {
     for (idx, arg) in tokens.iter().enumerate().skip(1) {
         if !arg.starts_with('/') {
             return None;
@@ -826,10 +949,10 @@ fn split_cmd(tokens: &[String]) -> Option<ShellParts> {
             }
             // The first word is the script as written. The next ones lost their quotes.
             let quote = !first
-                && !contains_code(token, &['F', 'U'])
+                && !contains_code(token, multi_codes(flavor))
                 && (token.is_empty()
                     || token.contains(char::is_whitespace)
-                    || contains_placeholder(token));
+                    || contains_placeholder(token, flavor));
             if quote {
                 code.push_str(&format!("\"{token}\""));
             } else {
@@ -984,6 +1107,7 @@ impl ScriptScanner {
 fn rewrite_script(
     script: &str,
     ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
     mut scanner: ScriptScanner,
     mut reference: impl FnMut(Vec<String>, Quoting) -> Result<String, ExecError>,
 ) -> Result<String, ExecError> {
@@ -999,7 +1123,7 @@ fn rewrite_script(
                 out.push('%');
                 continue;
             }
-            if let Some(values) = placeholder_values(code, ctx) {
+            if let Some(values) = placeholder_values(code, ctx, flavor) {
                 chars.next();
                 scanner.feed('_');
                 out.push_str(&reference(values, scanner.quoting())?);
@@ -1012,20 +1136,32 @@ fn rewrite_script(
     Ok(out)
 }
 
-fn expand_posix_script(script: &str, ctx: &ActionContext, fish: bool) -> Result<String, ExecError> {
+fn expand_posix_script(
+    script: &str,
+    ctx: &ActionContext,
+    fish: bool,
+    flavor: ExpandFlavor<'_>,
+) -> Result<String, ExecError> {
     let mut vars = ScriptVars::default();
-    let body = rewrite_script(script, ctx, ScriptScanner::new('\\', false), |values, q| {
-        let names: Vec<String> = values.into_iter().map(|v| vars.name(v)).collect();
-        let join =
-            |form: &dyn Fn(&String) -> String| names.iter().map(form).collect::<Vec<_>>().join(" ");
-        Ok(match q {
-            Quoting::Plain => join(&|name| format!("\"${name}\"")),
-            Quoting::Single => format!("'\"{}\"'", join(&|name| format!("${name}"))),
-            // fish has no `${name}`: close the quotes around the reference instead.
-            Quoting::Double if fish => format!("\"\"{}\"\"", join(&|name| format!("${name}"))),
-            Quoting::Double => join(&|name| format!("${{{name}}}")),
-        })
-    })?;
+    let body = rewrite_script(
+        script,
+        ctx,
+        flavor,
+        ScriptScanner::new('\\', false),
+        |values, q| {
+            let names: Vec<String> = values.into_iter().map(|v| vars.name(v)).collect();
+            let join = |form: &dyn Fn(&String) -> String| {
+                names.iter().map(form).collect::<Vec<_>>().join(" ")
+            };
+            Ok(match q {
+                Quoting::Plain => join(&|name| format!("\"${name}\"")),
+                Quoting::Single => format!("'\"{}\"'", join(&|name| format!("${name}"))),
+                // fish has no `${name}`: close the quotes around the reference instead.
+                Quoting::Double if fish => format!("\"\"{}\"\"", join(&|name| format!("${name}"))),
+                Quoting::Double => join(&|name| format!("${{{name}}}")),
+            })
+        },
+    )?;
     Ok(vars.into_script(&body, |name, value| {
         if fish {
             let value = value.replace('\\', "\\\\").replace('\'', "\\'");
@@ -1038,7 +1174,7 @@ fn expand_posix_script(script: &str, ctx: &ActionContext, fish: bool) -> Result<
 
 /// Rewrite the single-quoted strings with a placeholder in double quotes, the only ones
 /// where PowerShell reads variables, escaping what would change meaning.
-fn open_powershell_strings(script: &str) -> Result<String, ExecError> {
+fn open_powershell_strings(script: &str, flavor: ExpandFlavor<'_>) -> Result<String, ExecError> {
     let is_quote = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201B}');
     let mut scanner = ScriptScanner::new('`', true);
     let mut out = String::with_capacity(script.len() + 8);
@@ -1068,7 +1204,7 @@ fn open_powershell_strings(script: &str) -> Result<String, ExecError> {
             text.push(c);
         }
         scanner.feed('_');
-        if !contains_placeholder(&text) {
+        if !contains_placeholder(&text, flavor) {
             out.push_str(&raw);
             continue;
         }
@@ -1084,14 +1220,24 @@ fn open_powershell_strings(script: &str) -> Result<String, ExecError> {
     Ok(out)
 }
 
-fn expand_powershell_script(script: &str, ctx: &ActionContext) -> Result<String, ExecError> {
-    let script = open_powershell_strings(script)?;
+fn expand_powershell_script(
+    script: &str,
+    ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
+) -> Result<String, ExecError> {
+    let script = open_powershell_strings(script, flavor)?;
     let mut vars = ScriptVars::default();
-    let body = rewrite_script(&script, ctx, ScriptScanner::new('`', true), |values, q| {
-        let names = values.into_iter().map(|v| format!("${{{}}}", vars.name(v)));
-        let separator = if q == Quoting::Plain { "," } else { " " };
-        Ok(names.collect::<Vec<_>>().join(separator))
-    })?;
+    let body = rewrite_script(
+        &script,
+        ctx,
+        flavor,
+        ScriptScanner::new('`', true),
+        |values, q| {
+            let names = values.into_iter().map(|v| format!("${{{}}}", vars.name(v)));
+            let separator = if q == Quoting::Plain { "," } else { " " };
+            Ok(names.collect::<Vec<_>>().join(separator))
+        },
+    )?;
     Ok(vars.into_script(&body, |name, value| {
         let mut quoted = String::with_capacity(value.len() + 2);
         for c in value.chars() {
@@ -1105,10 +1251,14 @@ fn expand_powershell_script(script: &str, ctx: &ActionContext) -> Result<String,
     }))
 }
 
-fn expand_cmd_script(script: &str, ctx: &ActionContext) -> Result<String, ExecError> {
+fn expand_cmd_script(
+    script: &str,
+    ctx: &ActionContext,
+    flavor: ExpandFlavor<'_>,
+) -> Result<String, ExecError> {
     // A `%` of the script could pair with the ones written for a name.
     let own_percent = substitute(script, |code| {
-        placeholder_values(code, ctx).map(|_| String::new())
+        placeholder_values(code, ctx, flavor).map(|_| String::new())
     })
     .contains('%');
     let mut in_quotes = false;
@@ -1125,8 +1275,9 @@ fn expand_cmd_script(script: &str, ctx: &ActionContext) -> Result<String, ExecEr
             '%' => {
                 if chars.peek() == Some(&'%') {
                     chars.next();
-                } else if let Some(values) =
-                    chars.peek().and_then(|&code| placeholder_values(code, ctx))
+                } else if let Some(values) = chars
+                    .peek()
+                    .and_then(|&code| placeholder_values(code, ctx, flavor))
                 {
                     chars.next();
                     let unsafe_char =
@@ -1152,6 +1303,35 @@ fn expand_cmd_script(script: &str, ctx: &ActionContext) -> Result<String, ExecEr
         out.push(c);
     }
     Ok(out)
+}
+
+fn first_full_path(ctx: &ActionContext) -> String {
+    ctx.selection
+        .first()
+        .map(|item| item.path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| ctx.current_dir.to_string_lossy().into_owned())
+}
+
+fn first_file_uri(ctx: &ActionContext) -> String {
+    ctx.selection
+        .first()
+        .map(|item| path_to_file_uri(&item.path))
+        .unwrap_or_else(|| path_to_file_uri(&ctx.current_dir))
+}
+
+fn item_parent_dir(item: &ActionItem, fallback: &Path) -> String {
+    item.path
+        .parent()
+        .unwrap_or(fallback)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn first_parent_dir(ctx: &ActionContext) -> String {
+    ctx.selection
+        .first()
+        .map(|item| item_parent_dir(item, &ctx.current_dir))
+        .unwrap_or_else(|| ctx.current_dir.to_string_lossy().into_owned())
 }
 
 fn first_file_name(ctx: &ActionContext) -> String {
@@ -1200,7 +1380,8 @@ fn sample_context(action: &CustomAction) -> ActionContext {
             _ => None,
         })
         .unwrap_or("txt");
-    let is_dir_only = action.extensions == [super::ExtensionToken::Dir];
+    let is_dir_only = action.extensions == [super::ExtensionToken::Dir]
+        || action.mimetypes == ["inode/directory"];
     let make_item = |name: &str| {
         if is_dir_only {
             ActionItem {
@@ -1225,6 +1406,12 @@ fn sample_context(action: &CustomAction) -> ActionContext {
         SelectionRule::Exact(n) => (1..=n.min(4))
             .map(|i| make_item(&format!("item-{i}")))
             .collect(),
+        SelectionRule::Range { min, max } => {
+            let count = min.unwrap_or(1).max(1).min(max.unwrap_or(4)).min(4);
+            (1..=count)
+                .map(|i| make_item(&format!("item-{i}")))
+                .collect()
+        }
     };
 
     ActionContext {

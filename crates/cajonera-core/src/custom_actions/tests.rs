@@ -854,3 +854,534 @@ fn run_action_reports_success_and_failure_with_exit_code_and_stderr() {
         ExecutionOutcome::NotStarted(StartError::Io(_))
     ));
 }
+
+#[test]
+fn parses_kde_service_menu_with_submenu_localization_and_multiple_actions() {
+    let raw = r#"
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=application/zip;application/x-tar;
+Actions=extractHere;_SEPARATOR_;extractTo;hiddenAct;
+X-KDE-Submenu=Extract
+X-KDE-Submenu[es]=Extraer
+Icon=archive-extract
+TryExec=ark
+
+[Desktop Action extractHere]
+Name=Extract archive here
+Name[es]=Extraer archivo aquí
+Exec=ark --batch --autodestination %F
+
+[Desktop Action extractTo]
+Name=Extract archive to...
+Name[es]=Extraer archivo en...
+Icon=folder-open
+Terminal=true
+TryExec=tar
+Exec=ark --batch --dialog %f
+
+[Desktop Action hiddenAct]
+Name=Hidden action
+Hidden=true
+Exec=ark %f
+"#;
+    let locales = vec!["es_ES".to_owned(), "es".to_owned()];
+    let actions = parse_service_menu_str(
+        raw,
+        "ark_extract.desktop",
+        Path::new("/usr/share/kio/servicemenus/ark_extract.desktop"),
+        &locales,
+    );
+    assert_eq!(actions.len(), 2);
+
+    let first = &actions[0];
+    assert_eq!(first.id, "kde:ark_extract.desktop#extractHere");
+    assert_eq!(first.source, ActionSource::KdeServiceMenu);
+    assert!(first.is_kde_service_menu());
+    assert_eq!(first.name, "Extraer archivo aquí");
+    assert_eq!(first.group.as_deref(), Some("Extraer"));
+    assert_eq!(first.icon.as_deref(), Some("archive-extract"));
+    assert_eq!(first.exec, "ark --batch --autodestination %F");
+    assert_eq!(first.selection, SelectionRule::Any);
+    assert_eq!(
+        first.mimetypes,
+        vec!["application/zip", "application/x-tar"]
+    );
+    assert_eq!(
+        first.dependencies,
+        vec![Dependency {
+            target: "ark".into(),
+            negated: false,
+        }]
+    );
+    assert!(!first.terminal);
+    assert!(first.active);
+
+    let second = &actions[1];
+    assert_eq!(second.id, "kde:ark_extract.desktop#extractTo");
+    assert_eq!(second.name, "Extraer archivo en...");
+    assert_eq!(second.icon.as_deref(), Some("folder-open"));
+    assert_eq!(second.selection, SelectionRule::Single);
+    assert!(second.terminal);
+    assert_eq!(
+        second.dependencies,
+        vec![
+            Dependency {
+                target: "ark".into(),
+                negated: false,
+            },
+            Dependency {
+                target: "tar".into(),
+                negated: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn kde_service_menu_filters_non_service_hidden_and_supports_kf6_and_legacy_keys() {
+    let app_desktop = "[Desktop Entry]\nType=Application\nName=App\nExec=app %F\n";
+    assert!(
+        parse_service_menu_str(app_desktop, "app.desktop", Path::new("app.desktop"), &[])
+            .is_empty()
+    );
+
+    let hidden = "[Desktop Entry]\nType=Service\nHidden=true\nActions=a;\n[Desktop Action a]\nName=A\nExec=echo %f\n";
+    assert!(parse_service_menu_str(hidden, "h.desktop", Path::new("h.desktop"), &[]).is_empty());
+
+    let non_popup = "[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KParts/ReadOnlyPart\nActions=a;\n[Desktop Action a]\nName=A\nExec=echo %f\n";
+    assert!(
+        parse_service_menu_str(non_popup, "kpart.desktop", Path::new("kpart.desktop"), &[])
+            .is_empty()
+    );
+
+    // KF6 service menu without X-KDE-ServiceTypes.
+    let kf6 = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+ExcludeMimeTypes=application/octet-stream;
+Actions=open;
+
+[Desktop Action open]
+Name=Inspect\sfile
+Exec=stat %f
+"#;
+    let parsed = parse_service_menu_str(kf6, "kf6.desktop", Path::new("kf6.desktop"), &[]);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].name, "Inspect file");
+    assert_eq!(
+        parsed[0].mimetypes,
+        vec!["all/allfiles", "!application/octet-stream"]
+    );
+
+    // Legacy ServiceTypes carrying MIME types + explicit URL count rules.
+    let legacy = r#"
+[Desktop Entry]
+Type=Service
+ServiceTypes=KonqPopupMenu/Plugin;image/png;image/jpeg;
+X-KDE-RequiredNumberOfUrls=2
+Actions=diff;
+
+[Desktop Action diff]
+Name=Compare images
+Exec=compare %F
+"#;
+    let parsed = parse_service_menu_str(legacy, "diff.desktop", Path::new("diff.desktop"), &[]);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].mimetypes, vec!["image/png", "image/jpeg"]);
+    assert_eq!(parsed[0].selection, SelectionRule::Exact(2));
+
+    let min_urls = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+X-KDE-MinNumberOfUrls=2
+Actions=merge;
+
+[Desktop Action merge]
+Name=Merge
+Exec=merge %F
+"#;
+    let parsed = parse_service_menu_str(min_urls, "m.desktop", Path::new("m.desktop"), &[]);
+    assert_eq!(parsed[0].selection, SelectionRule::Multiple);
+}
+
+#[test]
+fn kde_mimetypes_support_all_allfiles_directory_and_exclusions() {
+    let file = item("/tmp/photo.png", false, Some("image/png"));
+    let bin = item("/tmp/blob.bin", false, Some("application/octet-stream"));
+    let dir = item("/tmp/folder", true, None);
+
+    assert!(matches_mimetypes(
+        &["all/all".into()],
+        std::slice::from_ref(&file)
+    ));
+    assert!(matches_mimetypes(
+        &["all/all".into()],
+        std::slice::from_ref(&dir)
+    ));
+    assert!(matches_mimetypes(
+        &["all/all".into()],
+        &[file.clone(), dir.clone()]
+    ));
+
+    assert!(matches_mimetypes(
+        &["all/allfiles".into()],
+        std::slice::from_ref(&file)
+    ));
+    assert!(!matches_mimetypes(
+        &["all/allfiles".into()],
+        std::slice::from_ref(&dir)
+    ));
+    assert!(!matches_mimetypes(
+        &["all/allfiles".into()],
+        &[file.clone(), dir.clone()]
+    ));
+
+    assert!(matches_mimetypes(
+        &["inode/directory".into()],
+        std::slice::from_ref(&dir)
+    ));
+    assert!(!matches_mimetypes(
+        &["inode/directory".into()],
+        std::slice::from_ref(&file)
+    ));
+
+    // Negated exclusion with all/allfiles.
+    let patterns = vec![
+        "all/allfiles".to_owned(),
+        "!application/octet-stream".to_owned(),
+    ];
+    assert!(matches_mimetypes(&patterns, &[file]));
+    assert!(!matches_mimetypes(&patterns, &[bin]));
+    assert!(!matches_mimetypes(&patterns, &[dir]));
+}
+
+#[test]
+fn kde_placeholders_expand_safely_in_direct_argv_and_explicit_shells() {
+    let ctx = ActionContext {
+        current_dir: PathBuf::from("/home/user/docs"),
+        selection: vec![
+            item("/home/user/docs/a $(whoami).txt", false, Some("text/plain")),
+            item("/home/user/other/b;rm.txt", false, Some("text/plain")),
+        ],
+    };
+
+    let mut action = CustomAction::new_draft();
+    action.source = ActionSource::KdeServiceMenu;
+    action.name = "Inspect %f".into();
+    action.path = PathBuf::from("/usr/share/kio/servicemenus/inspect.desktop");
+    action.icon = Some("utilities-terminal".into());
+
+    // KDE display_name does not expand Nemo `%f` placeholders.
+    assert_eq!(display_name(&action, &ctx), "Inspect %f");
+
+    // %f is full path (not basename), %u is URI, %d is parent dir, %n is basename,
+    // %i is --icon <name>, %c is name, %k is desktop file path, %% is %.
+    action.exec =
+        "tool %i --name=%c --file=%k --one %f --uri %u --dir %d --base %n --pct 100%%".into();
+    let expanded = expand_action(&action, &ctx).unwrap();
+    assert_eq!(expanded.program, "tool");
+    assert_eq!(
+        expanded.args,
+        vec![
+            "--icon",
+            "utilities-terminal",
+            "--name=Inspect %f",
+            "--file=/usr/share/kio/servicemenus/inspect.desktop",
+            "--one",
+            "/home/user/docs/a $(whoami).txt",
+            "--uri",
+            "file:///home/user/docs/a%20%24%28whoami%29.txt",
+            "--dir",
+            "/home/user/docs",
+            "--base",
+            "a $(whoami).txt",
+            "--pct",
+            "100%",
+        ]
+    );
+    assert!(!expanded.uses_explicit_shell());
+
+    // Multi-item %F, %U, %D, %N expand into separate arguments without shell parsing.
+    action.exec = "tool %F -- %U -- %D -- %N".into();
+    let expanded = expand_action(&action, &ctx).unwrap();
+    assert_eq!(
+        expanded.args,
+        vec![
+            "/home/user/docs/a $(whoami).txt",
+            "/home/user/other/b;rm.txt",
+            "--",
+            "file:///home/user/docs/a%20%24%28whoami%29.txt",
+            "file:///home/user/other/b%3Brm.txt",
+            "--",
+            "/home/user/docs",
+            "/home/user/other",
+            "--",
+            "a $(whoami).txt",
+            "b;rm.txt",
+        ]
+    );
+
+    // %i omitted when no icon is set.
+    action.icon = None;
+    action.exec = "tool %i %f".into();
+    let expanded = expand_action(&action, &ctx).unwrap();
+    assert_eq!(expanded.args, vec!["/home/user/docs/a $(whoami).txt"]);
+
+    // Explicit shell (`sh -c`) binds KDE placeholders via variables so metacharacters cannot execute.
+    action.exec = "sh -c 'ls -la %d && echo %f'".into();
+    let expanded = expand_action(&action, &ctx).unwrap();
+    assert!(expanded.uses_explicit_shell());
+    assert_eq!(expanded.program, "sh");
+    assert_eq!(expanded.args[0], "-c");
+    let script = &expanded.args[1];
+    assert!(script.contains("cajonera_1=/home/user/docs\n"), "{script}");
+    assert!(
+        script.contains("cajonera_2='/home/user/docs/a $(whoami).txt'"),
+        "{script}"
+    );
+    assert!(
+        script.contains("ls -la \"$cajonera_1\" && echo \"$cajonera_2\""),
+        "{script}"
+    );
+}
+
+#[test]
+fn kde_discovery_shadows_by_filename_and_store_persists_toggle_and_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let actions_dir = dir.path().join("actions");
+    let user_kde = dir.path().join("user-kio");
+    let sys_kde = dir.path().join("sys-kio");
+    std::fs::create_dir_all(&actions_dir).unwrap();
+    std::fs::create_dir_all(&user_kde).unwrap();
+    std::fs::create_dir_all(&sys_kde).unwrap();
+
+    // User .action file.
+    std::fs::write(
+        actions_dir.join("mine.action"),
+        "[Nemo Action]\nName=Mine\nExec=echo %F\n",
+    )
+    .unwrap();
+
+    // System KDE menu + user override of the same filename.
+    std::fs::write(
+        sys_kde.join("convert.desktop"),
+        "[Desktop Entry]\nType=Service\nMimeType=image/*;\nActions=go;\n[Desktop Action go]\nName=System Convert\nExec=convert %f\n",
+    )
+    .unwrap();
+    std::fs::write(
+        user_kde.join("convert.desktop"),
+        "[Desktop Entry]\nType=Service\nMimeType=image/*;\nActions=go;\n[Desktop Action go]\nName=User Convert\nExec=magick %f\n",
+    )
+    .unwrap();
+
+    // System KDE menu hidden by user override with Hidden=true.
+    std::fs::write(
+        sys_kde.join("suppressed.desktop"),
+        "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=hi;\n[Desktop Action hi]\nName=Suppressed\nExec=echo %f\n",
+    )
+    .unwrap();
+    std::fs::write(
+        user_kde.join("suppressed.desktop"),
+        "[Desktop Entry]\nType=Service\nHidden=true\n",
+    )
+    .unwrap();
+
+    let store = ActionStore::with_service_menu_dirs(
+        &actions_dir,
+        vec![user_kde.clone(), sys_kde.clone()],
+        vec!["en".into()],
+    );
+    let lib = store.load();
+    assert_eq!(lib.actions.len(), 2);
+    let kde_act = lib.find("kde:convert.desktop#go").expect("user override");
+    assert_eq!(kde_act.name, "User Convert");
+    assert_eq!(kde_act.exec, "magick %f");
+    assert!(kde_act.active);
+    assert!(lib.find("kde:suppressed.desktop#hi").is_none());
+
+    // Toggling active state persists in disabled-kde.txt without touching the .desktop file.
+    let desktop_before = std::fs::read_to_string(&kde_act.path).unwrap();
+    let toggled = store.set_active("kde:convert.desktop#go", false).unwrap();
+    assert!(!toggled.active);
+    assert_eq!(
+        std::fs::read_to_string(&kde_act.path).unwrap(),
+        desktop_before
+    );
+    assert!(!store.load().find("kde:convert.desktop#go").unwrap().active);
+
+    // Re-enabling works.
+    let reenabled = store.set_active("kde:convert.desktop#go", true).unwrap();
+    assert!(reenabled.active);
+    assert!(store.load().find("kde:convert.desktop#go").unwrap().active);
+
+    // Ordering mixes user and KDE actions.
+    store
+        .save_order(&["mine.action".into(), "kde:convert.desktop#go".into()])
+        .unwrap();
+    let ordered: Vec<String> = store.load().actions.into_iter().map(|a| a.id).collect();
+    assert_eq!(ordered, vec!["mine.action", "kde:convert.desktop#go"]);
+
+    // Read-only KDE actions cannot be saved or deleted.
+    assert_eq!(
+        store
+            .delete_action("kde:convert.desktop#go")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        store.save_action(kde_act).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn kde_comma_separated_servicetypes_url_bounds_mime_inheritance_and_background_folder() {
+    // 1. Comma-separated legacy ServiceTypes.
+    let comma = r#"
+[Desktop Entry]
+Type=Service
+ServiceTypes=KonqPopupMenu/Plugin,all/allfiles
+Actions=run;
+
+[Desktop Action run]
+Name=Run on files
+Exec=echo %F
+"#;
+    let parsed = parse_service_menu_str(comma, "comma.desktop", Path::new("comma.desktop"), &[]);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].mimetypes, vec!["all/allfiles"]);
+
+    // 2. Arbitrary X-KDE-MinNumberOfUrls / X-KDE-MaxNumberOfUrls bounds.
+    let bounded = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+X-KDE-MinNumberOfUrls=3
+X-KDE-MaxNumberOfUrls=5
+Actions=batch;
+
+[Desktop Action batch]
+Name=Batch
+Exec=batch %F
+"#;
+    let parsed = parse_service_menu_str(bounded, "b.desktop", Path::new("b.desktop"), &[]);
+    assert_eq!(
+        parsed[0].selection,
+        SelectionRule::Range {
+            min: Some(3),
+            max: Some(5)
+        }
+    );
+    assert!(!matches_selection(parsed[0].selection, 2));
+    assert!(matches_selection(parsed[0].selection, 3));
+    assert!(matches_selection(parsed[0].selection, 5));
+    assert!(!matches_selection(parsed[0].selection, 6));
+
+    // 3. MIME inheritance (built-in rules + custom subclasses table).
+    let json_file = item("/tmp/config.json", false, Some("application/json"));
+    let svg_file = item("/tmp/logo.svg", false, Some("image/svg+xml"));
+    assert!(matches_mimetypes(
+        &["text/plain".into()],
+        std::slice::from_ref(&json_file)
+    ));
+    assert!(matches_mimetypes(
+        &["application/xml".into()],
+        std::slice::from_ref(&svg_file)
+    ));
+    assert!(matches_mimetypes(
+        &["text/plain".into()],
+        std::slice::from_ref(&svg_file)
+    ));
+
+    let mut subclasses = std::collections::HashMap::new();
+    matching::parse_subclasses_into("application/x-custom text/plain\n", &mut subclasses);
+    assert!(matching::mime_matches_pattern_with_subclasses(
+        "application/x-custom",
+        "text/plain",
+        &subclasses
+    ));
+    assert!(!matching::mime_matches_pattern_with_subclasses(
+        "application/octet-stream",
+        "text/plain",
+        &subclasses
+    ));
+
+    // 4. Empty-folder background context targets current_dir for KDE folder menus.
+    let folder_menu = r#"
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=term;
+
+[Desktop Action term]
+Name=Open here
+Exec=tool %F -- %f
+"#;
+    let folder_action =
+        &parse_service_menu_str(folder_menu, "dir.desktop", Path::new("dir.desktop"), &[])[0];
+    let file_only_menu = r#"
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+Actions=stat;
+
+[Desktop Action stat]
+Name=Stat file
+Exec=stat %f
+"#;
+    let file_only_action =
+        &parse_service_menu_str(file_only_menu, "f.desktop", Path::new("f.desktop"), &[])[0];
+
+    let bg_ctx = ActionContext {
+        current_dir: PathBuf::from("/home/user/project"),
+        selection: Vec::new(),
+    };
+    assert!(is_applicable(folder_action, &bg_ctx));
+    assert!(!is_applicable(file_only_action, &bg_ctx));
+    let expanded = expand_action(folder_action, &bg_ctx).unwrap();
+    assert_eq!(
+        expanded.args,
+        vec!["/home/user/project", "--", "/home/user/project"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn kde_local_service_menus_require_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let local_dir = dir.path().join("local-kio");
+    std::fs::create_dir_all(&local_dir).unwrap();
+
+    let untrusted = local_dir.join("untrusted.desktop");
+    std::fs::write(
+        &untrusted,
+        "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=a;\n[Desktop Action a]\nName=Untrusted\nExec=echo %f\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&untrusted, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let trusted = local_dir.join("trusted.desktop");
+    std::fs::write(
+        &trusted,
+        "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=a;\n[Desktop Action a]\nName=Trusted\nExec=echo %f\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&trusted, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let loaded = load_service_menus_from(
+        &[ServiceMenuDir {
+            path: local_dir,
+            require_executable: true,
+        }],
+        &[],
+    );
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].name, "Trusted");
+}

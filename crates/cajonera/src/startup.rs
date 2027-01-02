@@ -291,8 +291,10 @@ fn load_prefetched(
             cajonera_core::folder_views::FolderViewStore::new(paths.folder_views_file()).load();
         recent_files = cajonera_core::tags::RecentsStore::new(paths.recent_files_file()).load();
         recent_actions = cajonera_core::config::RecentActions::load(&paths.recent_actions_file());
-        custom_actions =
-            cajonera_core::custom_actions::ActionStore::new(paths.actions_dir()).load();
+        custom_actions = cajonera_core::custom_actions::ActionStore::with_system_service_menus(
+            paths.actions_dir(),
+        )
+        .load();
         if picker.is_some() {
             picker_dirs =
                 cajonera_core::picker::PickerDirsStore::new(paths.picker_dirs_file()).load();
