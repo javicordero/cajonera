@@ -3481,7 +3481,7 @@ mod tests {
     #[test]
     fn vinyl_requests_covers_and_slides_inside_each_grid_size() {
         on_big_stack(|| {
-            for size in [48, 64, 80, 96, 128] {
+            for size in [48, 64, 80, 96, 128, 256] {
                 let mut pane = FilesPane::new(Appearance::Dark);
                 pane.set_mode(ViewMode::Grid);
                 pane.files_mut().grid.set_icon_size(size);

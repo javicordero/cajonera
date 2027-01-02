@@ -1236,7 +1236,7 @@ mod tests {
             rt.click("size/zoom");
             let _ = rt.frame(0.016);
             assert!(
-                (70..=74).contains(&rt.state.icon_size),
+                (134..=138).contains(&rt.state.icon_size),
                 "{}",
                 rt.state.icon_size
             );
