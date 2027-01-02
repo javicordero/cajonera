@@ -399,8 +399,16 @@ fn pins_come_from_the_menu_and_from_drags() {
         wait(&mut rt, |s| s.home_page.pinning.is_empty());
         assert_eq!(pins(&rt.state).len(), 3);
 
-        command(&mut rt, MenuCmd::TogglePin, Some(docs), None);
+        command(&mut rt, MenuCmd::TogglePin, Some(docs.clone()), None);
         assert_eq!(pins(&rt.state), ["music", "note.txt"]);
+
+        // A folder of the path bar is pinned like any other.
+        let payload = rune::DragPayload::new(breadcrumbs::SegmentDrag(docs.clone()));
+        assert!(accepts(&payload));
+        dropped(&mut rt.state, page, &payload, Some(0));
+        wait(&mut rt, |s| s.home_page.pinning.is_empty());
+        assert_eq!(pins(&rt.state), ["docs", "music", "note.txt"]);
+        assert!(docs.is_dir());
     });
 }
 
